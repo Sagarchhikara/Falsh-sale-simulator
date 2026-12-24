@@ -1,4 +1,5 @@
 import { sleep } from 'k6'
+import exec from 'k6/execution'
 import http from 'k6/http'
 import { SharedArray } from 'k6/data'
 import { Counter, Trend } from 'k6/metrics'
@@ -86,6 +87,7 @@ export function handleSummary(data) {
     requests: count('answer_ms'),
     requestsPerSecond: count('answer_ms') / (data.state.testRunDurationMs / 1000),
     durationMs: data.state.testRunDurationMs,
+    parallelUsers: Object.values(exec.test.options.scenarios)[0].vus,
     wrongAnswers: count('wrong_answers'),
     latency: latency('answer_ms'),
     reservedLatency: latency('reserved_ms'),

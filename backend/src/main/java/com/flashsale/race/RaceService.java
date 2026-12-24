@@ -221,9 +221,8 @@ class RaceService {
 		if (old.isEmpty()) {
 			return;
 		}
-		for (String table : List.of("idempotency_keys", "orders")) {
-			jdbc.sql("DELETE FROM " + table + " WHERE sale_id IN (:old)").param("old", old).update();
-		}
+		jdbc.sql("DELETE FROM idempotency_keys WHERE sale_id IN (:old)").param("old", old).update();
+		jdbc.sql("DELETE FROM orders WHERE sale_id IN (:old)").param("old", old).update();
 		jdbc.sql("DELETE FROM sales WHERE id IN (:old)").param("old", old).update();
 	}
 
