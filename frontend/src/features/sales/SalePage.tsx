@@ -8,6 +8,7 @@ import { ProductImage } from '../../components/ProductImage'
 import { ErrorNote, Loading, Page } from '../../components/Status'
 import { formatPaise } from '../../lib/money'
 import { useSession } from '../../lib/session'
+import { storage } from '../../lib/storage'
 import { formatCountdown, formatDateTime, useServerNow } from '../../lib/time'
 
 export function SalePage() {
@@ -80,15 +81,15 @@ function BuyArea({ sale, phase, now }: { sale: Sale; phase: Phase; now: number }
   const buy = useMutation({
     mutationFn: async () => {
       setQueued(false)
-      const key = sessionStorage.getItem(keyName) ?? crypto.randomUUID()
-      sessionStorage.setItem(keyName, key)
+      const key = storage.getItem(keyName) ?? crypto.randomUUID()
+      storage.setItem(keyName, key)
       try {
         const reservation = await reserve(sale.id, key, () => setQueued(true))
-        sessionStorage.removeItem(keyName)
+        storage.removeItem(keyName)
         return reservation
       } catch (error) {
         const definite = error instanceof ApiError && error.status >= 400 && error.status < 500
-        if (definite) sessionStorage.removeItem(keyName)
+        if (definite) storage.removeItem(keyName)
         throw error
       }
     },
