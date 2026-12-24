@@ -1,0 +1,21 @@
+// 2,000 buyers send the same request 5 times in parallel.
+import http from 'k6/http'
+import exec from 'k6/execution'
+import { record, reserveRequest, trendStats, uuid, wrongAnswers } from './common.js'
+
+export { handleSummary } from './common.js'
+
+export const options = {
+  scenarios: { retry: { executor: 'shared-iterations', vus: 100, iterations: Number(__ENV.BUYERS), maxDuration: '5m' } },
+  summaryTrendStats: trendStats,
+}
+
+export default function () {
+  const request = reserveRequest(exec.scenario.iterationInTest, uuid())
+  const responses = http.batch(Array(5).fill(request))
+  responses.forEach(record)
+  const orders = new Set(responses.filter((r) => r.status < 300).map((r) => r.json('orderId')))
+  if (orders.size > 1) {
+    wrongAnswers.add(1)
+  }
+}

@@ -4,12 +4,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpMethod;
 
 import com.flashsale.IntegrationTest;
 
@@ -78,16 +80,37 @@ class RaceTest extends IntegrationTest {
 	}
 
 	@Test
-	void theSixthRaceWithinAMinuteMustWait() {
+	void aRunningRaceIsRefusedAtOnceAndNeverShown() {
+		Reply finished = post("/api/races", null, null);
+		UUID running = UUID.randomUUID();
+		jdbc.sql("INSERT INTO races (id, buyers, units) VALUES (:id, 100, 10)").param("id", running).update();
+
+		assertThat(post("/api/races", null, null).text("code")).isEqualTo("RACE_BUSY");
+		assertThat(get("/api/races/latest", null).text("id")).isEqualTo(finished.text("id"));
+		assertThat(get("/api/races/" + running, null).status()).isEqualTo(404);
+
+		// A race that a crash left behind must not block the page for ever.
+		jdbc.sql("UPDATE races SET created_at = now() - interval '2 minutes' WHERE id = :id").param("id", running).update();
+		assertThat(post("/api/races", null, null).status()).isEqualTo(201);
+	}
+
+	@Test
+	void theSixthRaceWithinAMinuteMustWaitButOtherVisitorsMayStart() {
 		for (int i = 0; i < 5; i++) {
-			assertThat(post("/api/races", null, null).status()).isEqualTo(201);
+			assertThat(raceFrom("203.0.113.1").status()).isEqualTo(201);
 		}
 
-		Reply sixth = post("/api/races", null, null);
+		Reply sixth = raceFrom("203.0.113.1");
 
 		assertThat(sixth.status()).isEqualTo(429);
 		assertThat(sixth.text("code")).isEqualTo("RATE_LIMITED");
 		assertThat(sixth.body().path("retryAfterSeconds").asInt()).isBetween(1, 60);
+		assertThat(raceFrom("203.0.113.2").status()).isEqualTo(201);
+	}
+
+	/** Behind a hosting provider's proxy, the visitor's address arrives in this header. */
+	private Reply raceFrom(String address) {
+		return call(HttpMethod.POST, "/api/races", null, null, Map.of("X-Forwarded-For", address));
 	}
 
 	@Test

@@ -105,7 +105,7 @@ public class CatalogService {
 	}
 
 	List<Sale> adminSales() {
-		return jdbc.sql(SELECT_SALE + "WHERE s.purpose <> 'RACE' ORDER BY s.created_at DESC").query(Sale.class).list();
+		return jdbc.sql(SELECT_SALE + "WHERE s.purpose = 'SHOP' ORDER BY s.created_at DESC").query(Sale.class).list();
 	}
 
 	/** Every sale a buyer may open by its link. */

@@ -14,6 +14,11 @@ spring:
         # So that one slow background job can't delay the others
         size: 4
 
+server:
+  # Behind a hosting provider's proxy, reads the visitor's address from X-Forwarded-For.
+  # Tomcat trusts that header only when it comes from a private network address.
+  forward-headers-strategy: native
+
 management:
   endpoint:
     health:

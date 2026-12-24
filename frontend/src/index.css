@@ -1,0 +1,89 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/bricolage-grotesque';
+@import '@fontsource-variable/instrument-sans';
+
+@theme {
+  --font-sans: 'Instrument Sans Variable', sans-serif;
+  --font-display: 'Bricolage Grotesque Variable', sans-serif;
+
+  --color-night: #121a33;
+  --color-panel: #1c2750;
+  --color-cream: #f7f1e3;
+  --color-soft: #b4beda;
+  --color-marigold: #ffc145;
+  --color-mint: #4fe0a0;
+  --color-coral: #ff6b78;
+
+  /* Shop only: secondary text and errors that are readable on cream */
+  --color-ink: #4a5270;
+  --color-line: #ddd5c2;
+  --color-danger: #a8232f;
+  --color-success: #11663f;
+}
+
+@layer base {
+  body {
+    @apply bg-cream font-sans text-night antialiased;
+  }
+  button:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 3px solid currentColor;
+    outline-offset: 3px;
+  }
+}
+
+@utility field {
+  @apply w-full rounded-lg border border-ink bg-white px-3 py-2 text-base;
+}
+
+@utility btn {
+  @apply inline-flex min-h-11 items-center justify-center rounded-full bg-night px-6 py-2 font-semibold text-cream disabled:bg-line disabled:text-ink;
+}
+
+@utility btn-quiet {
+  @apply inline-flex min-h-11 items-center justify-center rounded-full border border-night px-5 py-2 font-semibold disabled:border-line disabled:text-ink;
+}
+
+@utility card {
+  @apply rounded-2xl border border-line bg-white p-5;
+}
+
+/* Race page. The sizes follow the window height, so both sides fit in 1366 x 768 without scrolling. */
+.race-side {
+  --token: clamp(11px, min(1.9vh, 2.9vw), 24px);
+  padding: clamp(12px, 2vh, 32px) clamp(12px, 2vw, 36px);
+}
+.race-total {
+  font-size: clamp(56px, 13vh, 128px);
+  line-height: 0.95;
+}
+@media (min-width: 768px) {
+  .race-total {
+    font-size: clamp(96px, 13vh, 128px);
+  }
+}
+.race-shelf {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.race-pile {
+  display: flex;
+  height: calc(12 * (var(--token) + 2px));
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 2px;
+}
+.race-token {
+  width: var(--token);
+  height: var(--token);
+  flex: none;
+}
+
+@utility start-button {
+  @apply inline-flex min-h-12 items-center justify-center rounded-full bg-marigold px-8 text-lg font-bold text-night disabled:opacity-70;
+}

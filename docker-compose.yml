@@ -41,6 +41,7 @@ services:
       context: ./frontend
       args:
         VITE_API_URL: ${VITE_API_URL:-http://localhost:8080}
+        VITE_SITE_URL: ${FRONTEND_ORIGIN:-http://localhost:5173}
     ports:
       - "127.0.0.1:5173:80"
     depends_on:
