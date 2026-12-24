@@ -150,6 +150,7 @@ function SaleForm({ sale }: { sale?: AdminSale }) {
             <option value="ATOMIC">ATOMIC: one UPDATE</option>
             <option value="ROW_LOCK">ROW_LOCK: lock the row first</option>
             <option value="REDIS">REDIS: a fast gate, then ATOMIC</option>
+            <option value="QUEUE">QUEUE: a ticket now, the answer a little later</option>
           </select>
         ))}
       </div>

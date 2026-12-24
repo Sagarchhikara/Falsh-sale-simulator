@@ -135,7 +135,7 @@ class PaymentTest extends IntegrationTest {
 				.param("sale", bigSale).update();
 
 		together(100, i -> {
-			sleep(400 + i * 12); // from 0.6 s before the holds end until 0.6 s after
+			pause(400 + i * 12); // from 0.6 s before the holds end until 0.6 s after
 			return callback(references.get(i), "SUCCEEDED");
 		});
 
@@ -205,14 +205,5 @@ class PaymentTest extends IntegrationTest {
 			assertThat(reply.text("status")).isEqualTo(orderStatus);
 			assertThat(reply.body().path("payment").path("status").asString()).isEqualTo(paymentStatus);
 		});
-	}
-
-	private static void sleep(long millis) {
-		try {
-			Thread.sleep(millis);
-		}
-		catch (InterruptedException e) {
-			throw new IllegalStateException(e);
-		}
 	}
 }

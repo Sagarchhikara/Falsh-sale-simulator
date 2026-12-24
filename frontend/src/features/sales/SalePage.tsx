@@ -1,8 +1,9 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { ApiError, get, post } from '../../api/client'
-import type { OrderPage, Phase, Reservation, Sale } from '../../api/types'
+import { ApiError, get } from '../../api/client'
+import { reserve } from '../../api/reserve'
+import type { OrderPage, Phase, Sale } from '../../api/types'
 import { ProductImage } from '../../components/ProductImage'
 import { ErrorNote, Loading, Page } from '../../components/Status'
 import { formatPaise } from '../../lib/money'
@@ -75,12 +76,14 @@ function BuyArea({ sale, phase, now }: { sale: Sale; phase: Phase; now: number }
 
   // One press keeps one key, even across a page reload, until the server gives a definite answer.
   const keyName = `reserve-key-${sale.id}`
+  const [queued, setQueued] = useState(false)
   const buy = useMutation({
     mutationFn: async () => {
+      setQueued(false)
       const key = sessionStorage.getItem(keyName) ?? crypto.randomUUID()
       sessionStorage.setItem(keyName, key)
       try {
-        const reservation = await post<Reservation>(`/api/sales/${sale.id}/reserve`, undefined, { 'Idempotency-Key': key })
+        const reservation = await reserve(sale.id, key, () => setQueued(true))
         sessionStorage.removeItem(keyName)
         return reservation
       } catch (error) {
@@ -126,6 +129,7 @@ function BuyArea({ sale, phase, now }: { sale: Sale; phase: Phase; now: number }
           {buy.isPending ? 'Reserving...' : unsure ? 'Try again' : 'Buy now'}
         </button>
       )}
+      {buy.isPending && queued && <p role="status">You're in the queue. Your result will appear here.</p>}
       {buy.error && !buy.isPending && <ErrorNote error={buy.error} />}
     </>
   )

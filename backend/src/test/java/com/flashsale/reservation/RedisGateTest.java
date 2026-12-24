@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import java.time.Duration;
-import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -19,14 +18,10 @@ import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.testcontainers.containers.GenericContainer;
 
 import com.flashsale.IntegrationTest;
 import com.flashsale.order.HoldEnded;
-
-import tools.jackson.databind.json.JsonMapper;
 
 class RedisGateTest extends IntegrationTest {
 
@@ -38,10 +33,6 @@ class RedisGateTest extends IntegrationTest {
 
 	@Autowired
 	private StringRedisTemplate redis;
-
-	@Autowired
-	@Qualifier("redis")
-	private GenericContainer<?> container;
 
 	@Autowired
 	private DataSource pool;
@@ -75,11 +66,10 @@ class RedisGateTest extends IntegrationTest {
 	void stoppingRedisDuringARushNeverOversells() throws Exception {
 		UUID sale = openSale("REDIS", 500);
 		List<String> buyers = IntStream.range(0, 1000).mapToObj(i -> newBuyerToken()).toList();
-		var docker = container.getDockerClient();
 		var listedAtTheStop = CompletableFuture.supplyAsync(() -> {
 			await().pollInterval(Duration.ofMillis(5)).until(() -> listed(sale).size() > 100);
 			int listed = listed(sale).size();
-			docker.killContainerCmd(container.getContainerId()).exec();
+			killRedis();
 			return listed;
 		});
 		try {
@@ -96,7 +86,7 @@ class RedisGateTest extends IntegrationTest {
 			assertThat(stockDifference(sale)).isZero();
 		}
 		finally {
-			docker.startContainerCmd(container.getContainerId()).exec();
+			startRedis();
 		}
 
 		// Redis comes back empty and learns from the database who has a unit.
@@ -110,8 +100,7 @@ class RedisGateTest extends IntegrationTest {
 	void whileRedisIsDownEveryBuyerIsAnsweredAtOnce() {
 		UUID sale = openSale("REDIS", 100);
 		List<String> buyers = IntStream.range(0, 40).mapToObj(i -> newBuyerToken()).toList();
-		var docker = container.getDockerClient();
-		docker.killContainerCmd(container.getContainerId()).exec();
+		killRedis();
 		try {
 			await().until(() -> !redisIsUp());
 			for (String buyer : buyers) {
@@ -122,7 +111,7 @@ class RedisGateTest extends IntegrationTest {
 			}
 		}
 		finally {
-			docker.startContainerCmd(container.getContainerId()).exec();
+			startRedis();
 		}
 	}
 
@@ -253,23 +242,5 @@ class RedisGateTest extends IntegrationTest {
 				WHERE o.sale_id = :sale AND o.status IN ('RESERVED', 'PAID')
 				""").param("sale", sale).query((row, n) -> Map.entry(row.getString(1), row.getString(2))).list().stream()
 				.collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
-	}
-
-	private int orders(UUID sale) {
-		return jdbc.sql("SELECT count(*) FROM orders WHERE sale_id = :id").param("id", sale).query(Integer.class).single();
-	}
-
-	private static UUID userId(String token) {
-		byte[] claims = Base64.getUrlDecoder().decode(token.split("\\.")[1]);
-		return UUID.fromString(JsonMapper.shared().readTree(claims).path("sub").asString());
-	}
-
-	private static void pause(int millis) {
-		try {
-			Thread.sleep(millis);
-		}
-		catch (InterruptedException e) {
-			throw new IllegalStateException(e);
-		}
 	}
 }

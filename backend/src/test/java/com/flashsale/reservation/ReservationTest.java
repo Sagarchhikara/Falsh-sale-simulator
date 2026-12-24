@@ -137,9 +137,6 @@ class ReservationTest extends IntegrationTest {
 		return replies.stream().filter(reply -> reply.status() == 201).count();
 	}
 
-	private int orders(UUID sale) {
-		return jdbc.sql("SELECT count(*) FROM orders WHERE sale_id = :id").param("id", sale).query(Integer.class).single();
-	}
 
 	private void change(UUID sale, String change) {
 		String fixStart = change.startsWith("ends_at") ? ", starts_at = now() - interval '1 hour'" : "";

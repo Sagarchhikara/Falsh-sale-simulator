@@ -17,7 +17,7 @@ spring:
     scheduling:
       pool:
         # So that one slow background job can't delay the others
-        size: 4
+        size: 6
 
 server:
   # Behind a hosting provider's proxy, reads the visitor's address from X-Forwarded-For.

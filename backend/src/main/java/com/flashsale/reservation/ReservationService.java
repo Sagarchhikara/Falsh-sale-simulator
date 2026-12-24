@@ -28,7 +28,8 @@ public class ReservationService {
 			Strategy.NAIVE, new NaiveStrategy(),
 			Strategy.ROW_LOCK, new RowLockStrategy(),
 			Strategy.ATOMIC, new AtomicStrategy(),
-			Strategy.REDIS, new AtomicStrategy());
+			Strategy.REDIS, new AtomicStrategy(),
+			Strategy.QUEUE, new AtomicStrategy());
 
 	private record SaleState(Strategy strategy, String purpose, String status, long pricePaise, int availableStock,
 			boolean open) {

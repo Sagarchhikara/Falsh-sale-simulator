@@ -1,3 +1,4 @@
+import { sleep } from 'k6'
 import http from 'k6/http'
 import { SharedArray } from 'k6/data'
 import { Counter, Trend } from 'k6/metrics'
@@ -11,6 +12,7 @@ const tokens = new SharedArray('tokens', () => JSON.parse(open(__ENV.TOKENS_FILE
 // "Sold out" is a normal answer, so it must not count as a failed request.
 http.setResponseCallback(http.expectedStatuses(200, 201, 202, 409))
 
+const answered = new Trend('answer_ms', true)
 const reserved = new Trend('reserved_ms', true)
 const soldOut = new Trend('sold_out_ms', true)
 export const wrongAnswers = new Counter('wrong_answers')
@@ -27,21 +29,40 @@ export function reserveRequest(buyer, key) {
   return ['POST', `${API}/api/sales/${SALE}/reserve`, null, headers(buyer, { 'Idempotency-Key': key })]
 }
 
-/** Measures sales and refusals separately, because a refusal is much cheaper. */
-export function record(response) {
+export function reserve(buyer, key) {
+  const started = Date.now()
+  return finish(send(buyer, key), buyer, key, started)
+}
+
+function send(buyer, key) {
+  const [, url, body, params] = reserveRequest(buyer, key)
+  return http.post(url, body, params)
+}
+
+/**
+ * Waits for the real answer: a QUEUE sale gives a ticket first. Records how long the buyer waited in total, with sales
+ * and refusals also apart, because a refusal is much cheaper.
+ */
+export function finish(response, buyer, key, started) {
+  let ms = response.timings.duration
+  while (response.status === 202) {
+    sleep(0.1)
+    // One name for all tickets; otherwise k6 would keep separate numbers for each address.
+    response = http.get(`${API}/api/tickets/${response.json('ticketId')}`, { ...headers(buyer), tags: { name: 'ticket' } })
+    if (response.status === 404) {
+      response = send(buyer, key) // the queue lost the request, and the same key makes it safe to send again
+    }
+    ms = Date.now() - started
+  }
+  answered.add(ms)
   if (response.status === 201 || response.status === 200) {
-    reserved.add(response.timings.duration)
+    reserved.add(ms)
   } else if (response.status === 409 && response.json('code') === 'SOLD_OUT') {
-    soldOut.add(response.timings.duration)
-  } else if (response.json('code') !== 'ALREADY_ORDERED') {
+    soldOut.add(ms)
+  } else if (!response.body || response.json('code') !== 'ALREADY_ORDERED') {
     wrongAnswers.add(1)
   }
   return response
-}
-
-export function reserve(buyer, key) {
-  const [, url, body, params] = reserveRequest(buyer, key)
-  return record(http.post(url, body, params))
 }
 
 export function pay(buyer, orderId, outcome) {
@@ -62,11 +83,11 @@ export function handleSummary(data) {
   }
   const count = (name) => (data.metrics[name] ? data.metrics[name].values.count : 0)
   const summary = {
-    requests: count('http_reqs'),
-    requestsPerSecond: data.metrics.http_reqs.values.rate,
+    requests: count('answer_ms'),
+    requestsPerSecond: count('answer_ms') / (data.state.testRunDurationMs / 1000),
     durationMs: data.state.testRunDurationMs,
     wrongAnswers: count('wrong_answers'),
-    latency: latency('http_req_duration'),
+    latency: latency('answer_ms'),
     reservedLatency: latency('reserved_ms'),
     soldOutLatency: latency('sold_out_ms'),
   }

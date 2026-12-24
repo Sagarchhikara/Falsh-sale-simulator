@@ -3,6 +3,7 @@ package com.flashsale;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -13,6 +14,7 @@ import java.util.function.IntFunction;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -82,6 +84,10 @@ public abstract class IntegrationTest {
 	@Autowired
 	protected JdbcClient jdbc;
 
+	@Autowired
+	@Qualifier("redis")
+	private GenericContainer<?> redisContainer;
+
 	private RestTestClient http;
 
 	@Autowired
@@ -148,7 +154,21 @@ public abstract class IntegrationTest {
 				""").param("stock", stock).param("strategy", strategy).query(UUID.class).single();
 	}
 
+	/** One press of Buy, done like the shop page does it: a QUEUE sale gives a ticket first, then the real answer. */
 	protected Reply reserve(UUID saleId, String token, UUID key) {
+		Reply reply = pressBuy(saleId, token, key);
+		int wait = 25;
+		while (reply.status() == 202) {
+			pause(wait);
+			wait = Math.min(2 * wait, 500);
+			Reply result = get("/api/tickets/" + reply.text("ticketId"), token);
+			// 404: Redis lost the queue. The same key makes it safe to ask again.
+			reply = result.status() == 404 ? pressBuy(saleId, token, key) : result;
+		}
+		return reply;
+	}
+
+	protected Reply pressBuy(UUID saleId, String token, UUID key) {
 		return call(HttpMethod.POST, "/api/sales/" + saleId + "/reserve", token, null,
 				Map.of("Idempotency-Key", key.toString()));
 	}
@@ -158,6 +178,10 @@ public abstract class IntegrationTest {
 		Reply reply = reserve(saleId, token, UUID.randomUUID());
 		assertThat(reply.status()).as(reply.body().toString()).isEqualTo(201);
 		return UUID.fromString(reply.text("orderId"));
+	}
+
+	protected int orders(UUID saleId) {
+		return jdbc.sql("SELECT count(*) FROM orders WHERE sale_id = :id").param("id", saleId).query(Integer.class).single();
 	}
 
 	protected int availableStock(UUID saleId) {
@@ -172,6 +196,29 @@ public abstract class IntegrationTest {
 				FROM sales s LEFT JOIN orders o ON o.sale_id = s.id AND o.status IN ('RESERVED', 'PAID')
 				WHERE s.id = :id GROUP BY s.id
 				""").param("id", saleId).query(Integer.class).single();
+	}
+
+	protected static UUID userId(String token) {
+		byte[] claims = Base64.getUrlDecoder().decode(token.split("\\.")[1]);
+		return UUID.fromString(JsonMapper.shared().readTree(claims).path("sub").asString());
+	}
+
+	/** Like a crash: nothing is saved first, so Redis starts again empty. */
+	protected void killRedis() {
+		redisContainer.getDockerClient().killContainerCmd(redisContainer.getContainerId()).exec();
+	}
+
+	protected void startRedis() {
+		redisContainer.getDockerClient().startContainerCmd(redisContainer.getContainerId()).exec();
+	}
+
+	protected static void pause(int millis) {
+		try {
+			Thread.sleep(millis);
+		}
+		catch (InterruptedException e) {
+			throw new IllegalStateException(e);
+		}
 	}
 
 	/** Runs the action many times at once: everyone waits at a gate that opens for all together. */

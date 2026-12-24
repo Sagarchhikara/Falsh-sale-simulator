@@ -26,7 +26,7 @@ class ErrorHandler extends ResponseEntityExceptionHandler {
 
 	@ExceptionHandler
 	ResponseEntity<Object> handle(ApiException e) {
-		return answer(e.code(), e.code().status, e.getMessage(), e.extra);
+		return answer(e.code(), e.code().status, e.getMessage(), e.extra());
 	}
 
 	@ExceptionHandler

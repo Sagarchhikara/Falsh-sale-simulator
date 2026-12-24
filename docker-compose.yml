@@ -17,9 +17,13 @@ services:
       timeout: 3s
       retries: 30
 
-  # A fast gate in front of the database. The shop keeps working without it.
+  # A fast gate and a queue in front of the database. The shop keeps working without it.
   redis:
     image: redis:8-alpine
+    # Saves every change to disk within a second, so a restart keeps the requests that are waiting in the queue.
+    command: redis-server --appendonly yes
+    volumes:
+      - redis-data:/data
 
   backend:
     build: ./backend
@@ -56,3 +60,4 @@ services:
 
 volumes:
   db-data:
+  redis-data:

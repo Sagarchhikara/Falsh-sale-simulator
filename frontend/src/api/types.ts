@@ -14,6 +14,9 @@ export type Sale = {
 
 export type Reservation = { orderId: string; status: string; pricePaise: number; expiresAt: string }
 
+/** A QUEUE sale's first answer. The result comes later. */
+export type Ticket = { ticketId: string }
+
 export type OrderStatus = 'RESERVED' | 'PAID' | 'EXPIRED' | 'CANCELLED'
 export type PaymentStatus = 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'REFUND_DUE' | 'REFUNDED'
 
@@ -34,7 +37,7 @@ export type OrderPage = { orders: Order[]; hasMore: boolean }
 
 export type Product = { id: string; name: string; description: string; imageUrl: string; pricePaise: number }
 
-export type Strategy = 'NAIVE' | 'ROW_LOCK' | 'ATOMIC' | 'REDIS'
+export type Strategy = 'NAIVE' | 'ROW_LOCK' | 'ATOMIC' | 'REDIS' | 'QUEUE'
 
 export type AdminSale = {
   id: string

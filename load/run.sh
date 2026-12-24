@@ -4,7 +4,7 @@
 # Needs the backend with SPRING_PROFILES_ACTIVE=loadtest, python3, and either k6 or Docker.
 set -euo pipefail
 
-usage="Usage: load/run.sh rush|retry|expiry|late-payment NAIVE|ROW_LOCK|ATOMIC|REDIS"
+usage="Usage: load/run.sh rush|retry|expiry|late-payment NAIVE|ROW_LOCK|ATOMIC|REDIS|QUEUE"
 scenario=${1:?$usage}
 strategy=${2:?$usage}
 case $scenario in

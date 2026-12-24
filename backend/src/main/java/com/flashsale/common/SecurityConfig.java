@@ -47,7 +47,7 @@ class SecurityConfig {
 						.requestMatchers(HttpMethod.POST, "/api/webhooks/payments").permitAll()
 						.requestMatchers("/actuator/health/**").permitAll()
 						.requestMatchers(HttpMethod.POST, "/api/sales/*/reserve").hasRole("BUYER")
-						.requestMatchers("/api/orders/**").hasRole("BUYER")
+						.requestMatchers("/api/orders/**", "/api/tickets/*").hasRole("BUYER")
 						.requestMatchers("/api/admin/**").hasRole("ADMIN")
 						.anyRequest().authenticated())
 				.oauth2ResourceServer(server -> server

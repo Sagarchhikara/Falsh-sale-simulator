@@ -9,7 +9,7 @@ const INK = '#4a5270'
 const GRID = '#e6e6e6'
 // One hue from light to dark, because p50, p95 and p99 are steps of the same thing
 const PERCENTILES = [['p50', '#84b9f3'], ['p95', '#338ced'], ['p99', '#1757ac']] as const
-const STRATEGIES: Strategy[] = ['NAIVE', 'ROW_LOCK', 'ATOMIC', 'REDIS']
+const STRATEGIES: Strategy[] = ['NAIVE', 'ROW_LOCK', 'ATOMIC', 'REDIS', 'QUEUE']
 
 export default function RunsPage() {
   const live = useQuery({

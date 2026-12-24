@@ -9,6 +9,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 /** Runs a test once for each strategy that must never oversell. */
 @Retention(RetentionPolicy.RUNTIME)
 @ParameterizedTest
-@ValueSource(strings = { "ROW_LOCK", "ATOMIC", "REDIS" })
+@ValueSource(strings = { "ROW_LOCK", "ATOMIC", "REDIS", "QUEUE" })
 public @interface EveryFixedStrategy {
 }

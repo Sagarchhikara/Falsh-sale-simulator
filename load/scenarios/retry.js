@@ -1,7 +1,7 @@
 // 2,000 buyers send the same request 5 times in parallel.
 import http from 'k6/http'
 import exec from 'k6/execution'
-import { record, reserveRequest, trendStats, uuid, wrongAnswers } from './common.js'
+import { finish, reserveRequest, trendStats, uuid, wrongAnswers } from './common.js'
 
 export { handleSummary } from './common.js'
 
@@ -11,10 +11,11 @@ export const options = {
 }
 
 export default function () {
-  const request = reserveRequest(exec.scenario.iterationInTest, uuid())
-  const responses = http.batch(Array(5).fill(request))
-  responses.forEach(record)
-  const orders = new Set(responses.filter((r) => r.status < 300).map((r) => r.json('orderId')))
+  const buyer = exec.scenario.iterationInTest
+  const key = uuid()
+  const started = Date.now()
+  const answers = http.batch(Array(5).fill(reserveRequest(buyer, key))).map((r) => finish(r, buyer, key, started))
+  const orders = new Set(answers.filter((r) => r.status < 300).map((r) => r.json('orderId')))
   if (orders.size > 1) {
     wrongAnswers.add(1)
   }

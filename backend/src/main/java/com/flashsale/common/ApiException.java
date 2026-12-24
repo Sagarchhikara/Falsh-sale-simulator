@@ -7,7 +7,7 @@ public class ApiException extends RuntimeException {
 
 	private final ErrorCode code;
 	/** Extra fields for the JSON answer, such as the ID of an existing order. */
-	final Map<String, Object> extra;
+	private final Map<String, Object> extra;
 
 	public ApiException(ErrorCode code, String detail) {
 		this(code, detail, Map.of());
@@ -27,5 +27,9 @@ public class ApiException extends RuntimeException {
 
 	public ErrorCode code() {
 		return code;
+	}
+
+	public Map<String, Object> extra() {
+		return extra;
 	}
 }
