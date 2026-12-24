@@ -1,0 +1,20 @@
+# ${NAME:value} means: use the environment variable NAME, or this value if it isn't set.
+spring:
+  application:
+    name: flash-sale
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/flashsale}
+    username: ${DB_USER:flashsale}
+    password: ${DB_PASSWORD:flashsale}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:10}
+
+management:
+  endpoint:
+    health:
+      # Names and statuses only. show-details would also reveal versions and disk paths.
+      show-components: always
+  endpoints:
+    web:
+      cors:
+        allowed-origins: ${FRONTEND_ORIGIN:http://localhost:5173}
