@@ -57,7 +57,7 @@ function LiveView({ live, lastRun }: { live: Live; lastRun?: TestRun }) {
       <p className="mb-4 font-semibold">
         {activeRun ? `Running now: ${activeRun.scenario} with ${activeRun.strategy}`
           : lastRun ? `No run is active. Last run: ${lastRun.config.scenario} with ${lastRun.strategy}`
-          : 'No run is active. Start one with load/run.sh rush ATOMIC'}
+          : 'No run is active.'}
       </p>
       <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-6">
         <Tile name="Requests per second" value={latest?.requests ?? 0} />
@@ -167,7 +167,7 @@ function Comparison({ runs }: { runs: TestRun[] }) {
 }
 
 function SavedRuns({ runs }: { runs: TestRun[] }) {
-  if (runs.length === 0) return null
+  if (runs.length === 0) return <p className="mt-8">No saved runs yet. Start one with load/run.sh rush ATOMIC</p>
   const ms = (value?: number) => (value === undefined ? '-' : Math.round(value))
   return (
     <section className="mt-10">
