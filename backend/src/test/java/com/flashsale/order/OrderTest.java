@@ -8,16 +8,15 @@ import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
+import com.flashsale.EveryFixedStrategy;
 import com.flashsale.IntegrationTest;
 
 class OrderTest extends IntegrationTest {
 
-	@Test
-	void anOverdueHoldExpiresReturnsItsUnitOnceAndTheBuyerMayTryAgain() throws Exception {
-		UUID sale = openSale("ATOMIC", 3);
+	@EveryFixedStrategy
+	void anOverdueHoldExpiresReturnsItsUnitOnceAndTheBuyerMayTryAgain(String strategy) throws Exception {
+		UUID sale = openSale(strategy, 3);
 		String buyer = newBuyerToken();
 		UUID order = hold(sale, buyer);
 		assertThat(availableStock(sale)).isEqualTo(2);
@@ -56,9 +55,9 @@ class OrderTest extends IntegrationTest {
 		assertThat(availableStock(race)).isZero();
 	}
 
-	@Test
-	void cancellingFiveTimesAtOnceReturnsTheUnitOnce() throws Exception {
-		UUID sale = openSale("ATOMIC", 3);
+	@EveryFixedStrategy
+	void cancellingFiveTimesAtOnceReturnsTheUnitOnce(String strategy) throws Exception {
+		UUID sale = openSale(strategy, 3);
 		String buyer = newBuyerToken();
 		UUID order = hold(sale, buyer);
 
@@ -82,8 +81,7 @@ class OrderTest extends IntegrationTest {
 	}
 
 	/** Reserving and cancelling both need the sale row and the buyer's order row. Opposite orders would deadlock. */
-	@ParameterizedTest
-	@ValueSource(strings = { "ROW_LOCK", "ATOMIC" })
+	@EveryFixedStrategy
 	void reservingWhileTheOldHoldIsReleasedNeverDeadlocks(String strategy) throws Exception {
 		UUID sale = openSale(strategy, 1000);
 		for (int round = 0; round < 15; round++) {

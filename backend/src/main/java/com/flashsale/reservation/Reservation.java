@@ -9,4 +9,8 @@ public record Reservation(UUID orderId, String status, long pricePaise, Instant 
 	boolean isNew() {
 		return unitNumber != null;
 	}
+
+	boolean isActive() {
+		return status.equals("RESERVED") || status.equals("PAID");
+	}
 }

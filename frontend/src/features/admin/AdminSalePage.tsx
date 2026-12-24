@@ -149,6 +149,7 @@ function SaleForm({ sale }: { sale?: AdminSale }) {
           <select className="field" name="strategy" defaultValue={sale?.strategy ?? 'ATOMIC'}>
             <option value="ATOMIC">ATOMIC: one UPDATE</option>
             <option value="ROW_LOCK">ROW_LOCK: lock the row first</option>
+            <option value="REDIS">REDIS: a fast gate, then ATOMIC</option>
           </select>
         ))}
       </div>

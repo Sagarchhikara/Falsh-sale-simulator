@@ -8,6 +8,11 @@ spring:
     password: ${DB_PASSWORD:flashsale}
     hikari:
       maximum-pool-size: ${DB_POOL_SIZE:10}
+  data:
+    redis:
+      url: ${REDIS_URL:redis://localhost:6379}
+      timeout: 1s
+      connect-timeout: 1s
   task:
     scheduling:
       pool:
@@ -20,6 +25,10 @@ server:
   forward-headers-strategy: native
 
 management:
+  health:
+    redis:
+      # The app works without Redis, so losing it must not make the app look broken.
+      enabled: false
   endpoint:
     health:
       # Names and statuses only. show-details would also reveal versions and disk paths.

@@ -8,9 +8,8 @@ import java.util.UUID;
 import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
+import com.flashsale.EveryFixedStrategy;
 import com.flashsale.IntegrationTest;
 
 class ReservationTest extends IntegrationTest {
@@ -23,8 +22,7 @@ class ReservationTest extends IntegrationTest {
 		assertThat(orders(sale)).isGreaterThan(100);
 	}
 
-	@ParameterizedTest
-	@ValueSource(strings = { "ROW_LOCK", "ATOMIC" })
+	@EveryFixedStrategy
 	void aThousandBuyersGetExactlyAHundredUnits(String strategy) throws Exception {
 		UUID sale = openSale(strategy, 100);
 
@@ -34,8 +32,7 @@ class ReservationTest extends IntegrationTest {
 		assertThat(stockDifference(sale)).isZero();
 	}
 
-	@ParameterizedTest
-	@ValueSource(strings = { "ROW_LOCK", "ATOMIC" })
+	@EveryFixedStrategy
 	void oneBuyerWithTwoRequestIdsGetsOneOrder(String strategy) throws Exception {
 		UUID sale = openSale(strategy, 10);
 		String buyer = newBuyerToken();
@@ -51,8 +48,7 @@ class ReservationTest extends IntegrationTest {
 	}
 
 	/** With 1 unit, a careless retry would hear "sold out" because its own twin took the last one. */
-	@ParameterizedTest
-	@ValueSource(strings = { "ROW_LOCK", "ATOMIC" })
+	@EveryFixedStrategy
 	void theSameRequestSentFiveTimesGivesTheSameOrder(String strategy) throws Exception {
 		for (int round = 0; round < 20; round++) {
 			UUID sale = openSale(strategy, 1);
@@ -67,21 +63,21 @@ class ReservationTest extends IntegrationTest {
 		}
 	}
 
-	@Test
-	void aKeyCannotBeUsedForAnotherSale() {
+	@EveryFixedStrategy
+	void aKeyCannotBeUsedForAnotherSale(String strategy) {
 		String buyer = newBuyerToken();
 		UUID key = UUID.randomUUID();
-		reserve(openSale("ATOMIC", 5), buyer, key);
+		reserve(openSale(strategy, 5), buyer, key);
 
-		Reply reused = reserve(openSale("ATOMIC", 5), buyer, key);
+		Reply reused = reserve(openSale(strategy, 5), buyer, key);
 
 		assertThat(reused.status()).isEqualTo(422);
 		assertThat(reused.text("code")).isEqualTo("IDEMPOTENCY_KEY_REUSED");
 	}
 
-	@Test
-	void aFailedAttemptIsNotStoredSoTheSameKeyCanSucceedLater() {
-		UUID sale = openSale("ATOMIC", 1);
+	@EveryFixedStrategy
+	void aFailedAttemptIsNotStoredSoTheSameKeyCanSucceedLater(String strategy) {
+		UUID sale = openSale(strategy, 1);
 		UUID key = UUID.randomUUID();
 		String buyer = newBuyerToken();
 		change(sale, "available_stock = 0");
@@ -92,11 +88,11 @@ class ReservationTest extends IntegrationTest {
 		assertThat(reserve(sale, buyer, key).status()).isEqualTo(201);
 	}
 
-	@Test
-	void aSaleThatIsNotOpenIsRefusedByTheServer() {
+	@EveryFixedStrategy
+	void aSaleThatIsNotOpenIsRefusedByTheServer(String strategy) {
 		for (String closed : List.of("starts_at = now() + interval '1 minute'",
 				"ends_at = now() - interval '1 second'", "status = 'PAUSED'", "status = 'ENDED'")) {
-			UUID sale = openSale("ATOMIC", 5);
+			UUID sale = openSale(strategy, 5);
 			change(sale, closed);
 
 			Reply reply = reserve(sale, newBuyerToken(), UUID.randomUUID());
@@ -106,7 +102,7 @@ class ReservationTest extends IntegrationTest {
 			assertThat(orders(sale)).isZero();
 		}
 		for (String hidden : List.of("status = 'DRAFT'", "purpose = 'RACE'")) {
-			UUID sale = openSale("ATOMIC", 5);
+			UUID sale = openSale(strategy, 5);
 			change(sale, hidden);
 			assertThat(reserve(sale, newBuyerToken(), UUID.randomUUID()).status()).as(hidden).isEqualTo(404);
 		}

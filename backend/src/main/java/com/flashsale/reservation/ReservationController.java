@@ -11,6 +11,9 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.flashsale.catalog.Strategy;
+import com.flashsale.reservation.ReservationService.SaleRules;
+
 @RestController
 class ReservationController {
 
@@ -18,18 +21,23 @@ class ReservationController {
 	}
 
 	private final ReservationService reservations;
+	private final RedisGate gate;
 	private final LiveMetrics metrics;
 
-	ReservationController(ReservationService reservations, LiveMetrics metrics) {
+	ReservationController(ReservationService reservations, RedisGate gate, LiveMetrics metrics) {
 		this.reservations = reservations;
+		this.gate = gate;
 		this.metrics = metrics;
 	}
 
 	@PostMapping("/api/sales/{id}/reserve")
 	ResponseEntity<ReservationResponse> reserve(@PathVariable UUID id, @RequestHeader("Idempotency-Key") UUID key,
 			@AuthenticationPrincipal Jwt token) {
-		Reservation result = metrics.measure(
-				() -> reservations.reserve(id, UUID.fromString(token.getSubject()), key));
+		UUID buyer = UUID.fromString(token.getSubject());
+		SaleRules sale = reservations.rules(id);
+		Reservation result = metrics.measure(() -> sale.strategy() == Strategy.REDIS
+				? gate.reserve(id, sale, buyer, key)
+				: reservations.reserve(id, buyer, key));
 		return ResponseEntity.status(result.isNew() ? 201 : 200).body(new ReservationResponse(result.orderId(),
 				result.status(), result.pricePaise(), result.expiresAt(), Instant.now()));
 	}

@@ -5,6 +5,7 @@ import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,9 +33,11 @@ class OrderService {
 			""";
 
 	private final JdbcClient jdbc;
+	private final ApplicationEventPublisher events;
 
-	OrderService(JdbcClient jdbc) {
+	OrderService(JdbcClient jdbc, ApplicationEventPublisher events) {
 		this.jdbc = jdbc;
+		this.events = events;
 	}
 
 	List<Order> list(UUID userId, UUID saleId, int offset, int limit) {
@@ -79,6 +82,7 @@ class OrderService {
 			throw new ApiException(ErrorCode.ORDER_NOT_CANCELLABLE, "Only a held order can be cancelled.");
 		}
 		returnUnits(saleId, 1);
+		tellRedis(List.of(orderId));
 		log.info("Order {} in sale {} is CANCELLED", orderId, saleId);
 		return one(userId, orderId);
 	}
@@ -127,6 +131,7 @@ class OrderService {
 				.list();
 		if (!expired.isEmpty()) {
 			returnUnits(saleId, expired.size());
+			tellRedis(expired);
 			expired.forEach(orderId -> log.info("Order {} in sale {} is EXPIRED", orderId, saleId));
 		}
 		return expired.size() == EXPIRY_BATCH;
@@ -145,5 +150,20 @@ class OrderService {
 				.param("units", units)
 				.param("saleId", saleId)
 				.update();
+	}
+
+	/** Spring delivers these events only after this transaction commits, so no network call happens inside it. */
+	private void tellRedis(List<UUID> endedOrders) {
+		jdbc.sql("""
+				SELECT o.sale_id, o.user_id, k.key
+				FROM orders o
+				JOIN sales s ON s.id = o.sale_id AND s.strategy = 'REDIS'
+				JOIN idempotency_keys k ON k.user_id = o.user_id AND k.order_id = o.id
+				WHERE o.id IN (:orderIds)
+				""")
+				.param("orderIds", endedOrders)
+				.query(HoldEnded.class)
+				.list()
+				.forEach(events::publishEvent);
 	}
 }

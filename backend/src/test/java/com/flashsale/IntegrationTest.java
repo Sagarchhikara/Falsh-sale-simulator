@@ -24,7 +24,9 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.util.TestSocketUtils;
 import org.springframework.test.web.servlet.client.RestTestClient;
+import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import com.flashsale.common.Tokens;
@@ -33,7 +35,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Starts the whole application once, against a real, temporary PostgreSQL. All test classes share both,
+ * Starts the whole application once, against a real, temporary PostgreSQL and Redis. All test classes share them,
  * so every test must create its own data and never assume that a table is empty.
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = {
@@ -55,6 +57,15 @@ public abstract class IntegrationTest {
 		@ServiceConnection
 		PostgreSQLContainer postgres() {
 			return new PostgreSQLContainer("postgres:16-alpine");
+		}
+
+		/** Its port is fixed, so that a test can stop Redis and start it again at the same address. */
+		@Bean
+		@ServiceConnection(name = "redis")
+		GenericContainer<?> redis() {
+			var redis = new GenericContainer<>("redis:8-alpine").withExposedPorts(6379);
+			redis.setPortBindings(List.of("127.0.0.1:" + TestSocketUtils.findAvailableTcpPort() + ":6379"));
+			return redis;
 		}
 	}
 

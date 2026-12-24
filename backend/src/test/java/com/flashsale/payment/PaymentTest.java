@@ -19,6 +19,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
 
+import com.flashsale.EveryFixedStrategy;
 import com.flashsale.IntegrationTest;
 
 class PaymentTest extends IntegrationTest {
@@ -121,9 +122,9 @@ class PaymentTest extends IntegrationTest {
 	}
 
 	/** 100 orders whose payment arrives while the expiry job is working on them. */
-	@Test
-	void whenPaymentAndExpiryMeetExactlyOneWins() throws Exception {
-		UUID bigSale = openSale("ATOMIC", 100);
+	@EveryFixedStrategy
+	void whenPaymentAndExpiryMeetExactlyOneWins(String strategy) throws Exception {
+		UUID bigSale = openSale(strategy, 100);
 		List<UUID> orders = new ArrayList<>();
 		List<String> references = new ArrayList<>();
 		for (int i = 0; i < 100; i++) {

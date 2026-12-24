@@ -1,10 +1,12 @@
 package com.flashsale.reservation;
 
+import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 import javax.sql.DataSource;
 
@@ -25,21 +27,44 @@ public class ReservationService {
 	private static final Map<Strategy, ReservationStrategy> STRATEGIES = Map.of(
 			Strategy.NAIVE, new NaiveStrategy(),
 			Strategy.ROW_LOCK, new RowLockStrategy(),
-			Strategy.ATOMIC, new AtomicStrategy());
+			Strategy.ATOMIC, new AtomicStrategy(),
+			Strategy.REDIS, new AtomicStrategy());
 
 	private record SaleState(Strategy strategy, String purpose, String status, long pricePaise, int availableStock,
 			boolean open) {
 	}
 
+	/** What can't change after publishing, so it needs to be read from the database only once. */
+	record SaleRules(Strategy strategy, int totalStock, Instant startsAt) {
+	}
+
 	private final JdbcClient jdbc;
 	private final TransactionTemplate transaction;
 	private final Set<String> purposes;
+	private final Map<UUID, SaleRules> rules = new ConcurrentHashMap<>();
 
 	/** Sales with any other purpose are treated as if they didn't exist. */
 	public ReservationService(DataSource pool, Set<String> purposes) {
 		this.jdbc = JdbcClient.create(pool);
 		this.transaction = new TransactionTemplate(new JdbcTransactionManager(pool));
 		this.purposes = purposes;
+	}
+
+	SaleRules rules(UUID saleId) {
+		return rules.computeIfAbsent(saleId, this::readRules);
+	}
+
+	private SaleRules readRules(UUID saleId) {
+		return jdbc.sql("""
+				SELECT strategy, total_stock, starts_at
+				FROM sales
+				WHERE id = :saleId AND status <> 'DRAFT' AND purpose IN (:purposes)
+				""")
+				.param("saleId", saleId)
+				.param("purposes", purposes)
+				.query(SaleRules.class)
+				.optional()
+				.orElseThrow(ReservationService::unknownSale);
 	}
 
 	/** Any exception rolls back everything, so the stock change and the order are saved together or not at all. */
@@ -115,7 +140,7 @@ public class ReservationService {
 				.query(SaleState.class)
 				.optional()
 				.filter(sale -> purposes.contains(sale.purpose()) && !sale.status().equals("DRAFT"))
-				.orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND, "This sale doesn't exist."));
+				.orElseThrow(ReservationService::unknownSale);
 	}
 
 	private Optional<Reservation> findByKey(UUID saleId, UUID userId, UUID key) {
@@ -162,8 +187,15 @@ public class ReservationService {
 	}
 
 	private static ApiException refusal(SaleState sale) {
-		return sale.open()
-				? new ApiException(ErrorCode.SOLD_OUT, "No units are left in this sale.")
+		return sale.open() ? soldOut()
 				: new ApiException(ErrorCode.SALE_NOT_OPEN, "This sale isn't open right now.");
+	}
+
+	static ApiException soldOut() {
+		return new ApiException(ErrorCode.SOLD_OUT, "No units are left in this sale.");
+	}
+
+	private static ApiException unknownSale() {
+		return new ApiException(ErrorCode.NOT_FOUND, "This sale doesn't exist.");
 	}
 }

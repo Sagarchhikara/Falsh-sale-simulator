@@ -34,7 +34,7 @@ export type OrderPage = { orders: Order[]; hasMore: boolean }
 
 export type Product = { id: string; name: string; description: string; imageUrl: string; pricePaise: number }
 
-export type Strategy = 'NAIVE' | 'ROW_LOCK' | 'ATOMIC'
+export type Strategy = 'NAIVE' | 'ROW_LOCK' | 'ATOMIC' | 'REDIS'
 
 export type AdminSale = {
   id: string
