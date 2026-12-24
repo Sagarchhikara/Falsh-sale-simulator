@@ -159,7 +159,7 @@ function Side({ side, sideIndex, race, time, sold, settled, selected, onSelect }
               onClick={() => onSelect(unit)}
               className={`race-shelf rounded-md text-center ${selected === unit ? 'bg-night' : ''}`}
             >
-              <span className={`text-[11px] leading-none font-semibold ${landed > MAX_PILE ? '' : 'opacity-0'}`}>
+              <span className={`text-[11px] leading-none font-semibold whitespace-nowrap ${landed > MAX_PILE ? '' : 'opacity-0'}`}>
                 {buyers.length}
                 <br />
                 buyers

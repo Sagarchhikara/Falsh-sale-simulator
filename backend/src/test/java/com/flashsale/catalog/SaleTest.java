@@ -73,6 +73,7 @@ class SaleTest extends IntegrationTest {
 
 		assertThat(publish.status()).isEqualTo(400);
 		assertThat(publish.body().path("errors").has("totalStock")).isTrue();
+		assertThat(publish.text("detail")).isEqualTo("Stock must be at least 1 to publish.");
 	}
 
 	@Test

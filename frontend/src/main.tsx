@@ -6,9 +6,14 @@ import { BrowserRouter } from 'react-router'
 import { ApiError } from './api/client'
 import { App } from './App'
 
+// 'always' makes an offline request fail at once. The default holds it back and sends it later,
+// so an offline "Buy now" would buy by itself when the connection returns.
 const queries = new QueryClient({
   defaultOptions: {
+    mutations: { networkMode: 'always' },
     queries: {
+      networkMode: 'always',
+      refetchOnReconnect: true,
       // Asking again helps only when no clear answer came.
       retry: (failures, error) => failures < 2 && error instanceof ApiError && (error.status === 0 || error.status >= 500),
     },

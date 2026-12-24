@@ -100,7 +100,7 @@ function SaleForm({ sale }: { sale?: AdminSale }) {
     },
     onSuccess: async (saved) => {
       await queries.invalidateQueries({ queryKey: ['admin-sales'] })
-      navigate(`/admin/sales/${saved.id}`)
+      if (!sale) navigate(`/admin/sales/${saved.id}`)
     },
   })
 
@@ -153,6 +153,7 @@ function SaleForm({ sale }: { sale?: AdminSale }) {
         ))}
       </div>
       {save.error && !errors && <ErrorNote error={save.error} />}
+      {save.isSuccess && <p role="status">Draft saved.</p>}
       <button className="btn justify-self-start" disabled={save.isPending}>{save.isPending ? 'Saving...' : 'Save draft'}</button>
     </form>
   )

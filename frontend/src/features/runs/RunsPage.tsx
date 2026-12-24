@@ -15,8 +15,8 @@ export default function RunsPage() {
   const live = useQuery({
     queryKey: ['live'],
     queryFn: () => get<Live>('/api/admin/metrics/live'),
-    // Slower while idle, but never off: a run started in the terminal must appear without a reload.
-    refetchInterval: ({ state }) => (state.data?.activeRun ? 1000 : 3000),
+    // Also while idle: a run started in the terminal lasts about 2 seconds and must appear without a reload.
+    refetchInterval: 1000,
   })
   const activeId = live.data?.activeRun?.id
   const runs = useQuery({

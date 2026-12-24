@@ -23,7 +23,7 @@
 
 @layer base {
   body {
-    @apply bg-cream font-sans text-night antialiased;
+    @apply bg-cream font-sans text-night antialiased wrap-anywhere;
   }
   button:not(:disabled),
   summary {

@@ -156,7 +156,8 @@ public class CatalogService {
 				.update();
 		Sale sale = require(id);
 		if (changed == 0 && sale.status() == SaleStatus.DRAFT) {
-			throw ApiException.invalidField("totalStock", "must be at least 1 to publish");
+			throw new ApiException(ErrorCode.VALIDATION_FAILED, "Stock must be at least 1 to publish.",
+					Map.of("errors", Map.of("totalStock", "must be at least 1 to publish")));
 		}
 		if (changed == 0) {
 			throw wrongState(sale);
