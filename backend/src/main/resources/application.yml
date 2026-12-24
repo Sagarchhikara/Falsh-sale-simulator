@@ -8,6 +8,11 @@ spring:
     password: ${DB_PASSWORD:flashsale}
     hikari:
       maximum-pool-size: ${DB_POOL_SIZE:10}
+  task:
+    scheduling:
+      pool:
+        # So that one slow background job can't delay the others
+        size: 4
 
 management:
   endpoint:

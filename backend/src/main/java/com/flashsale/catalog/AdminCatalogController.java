@@ -60,6 +60,11 @@ class AdminCatalogController {
 		return catalog.editDraft(id, request);
 	}
 
+	@GetMapping("/sales/{id}/stats")
+	CatalogService.SaleStats stats(@PathVariable UUID id) {
+		return catalog.stats(id);
+	}
+
 	@PostMapping("/sales/{id}/publish")
 	Sale publish(@PathVariable UUID id) {
 		return catalog.publish(id);

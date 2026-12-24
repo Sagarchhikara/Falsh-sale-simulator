@@ -9,12 +9,15 @@ import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.flashsale.common.ApiException;
 import com.flashsale.common.ErrorCode;
 
 /** Products and sales. Each status rule sits in the WHERE clause, so parallel requests can't break it. */
 @Service
-class CatalogService {
+public class CatalogService {
+
+	private static final UUID TEST_PRODUCT = new UUID(0, 1);
 
 	private static final String SELECT_SALE = """
 			SELECT s.id, s.product_id, p.name AS product_name, p.description AS product_description,
@@ -31,7 +34,8 @@ class CatalogService {
 	}
 
 	List<Product> products() {
-		return jdbc.sql("SELECT id, name, description, image_url, price_paise FROM products ORDER BY created_at DESC")
+		return jdbc.sql("SELECT id, name, description, image_url, price_paise FROM products WHERE id <> :hidden ORDER BY created_at DESC")
+				.param("hidden", TEST_PRODUCT)
 				.query(Product.class)
 				.list();
 	}
@@ -48,6 +52,56 @@ class CatalogService {
 				.param("pricePaise", pricePaise)
 				.query(Product.class)
 				.single();
+	}
+
+	/** An open sale outside the shop, for a race or a load test. */
+	public UUID createTestSale(String purpose, Strategy strategy, int stock, int holdSeconds) {
+		return jdbc.sql("""
+				INSERT INTO sales (product_id, total_stock, available_stock, starts_at, ends_at, hold_seconds, status,
+				                   strategy, purpose)
+				VALUES (:product, :stock, :stock, now(), now() + interval '1 hour', :holdSeconds, 'PUBLISHED',
+				        :strategy, :purpose)
+				RETURNING id
+				""")
+				.param("product", TEST_PRODUCT)
+				.param("stock", stock)
+				.param("holdSeconds", holdSeconds)
+				.param("strategy", strategy.name())
+				.param("purpose", purpose)
+				.query(UUID.class)
+				.single();
+	}
+
+	/** The stock rule from the spec for one sale. A difference other than 0 means units were oversold or lost. */
+	public record SaleStats(int total, int available, int held, int paid, int expired, int cancelled) {
+
+		@JsonProperty
+		public int oversoldBy() {
+			return Math.max(0, held + paid - total);
+		}
+
+		@JsonProperty
+		public int difference() {
+			return total - available - held - paid;
+		}
+	}
+
+	public SaleStats stats(UUID saleId) {
+		return jdbc.sql("""
+				SELECT s.total_stock AS total, s.available_stock AS available,
+				       count(*) FILTER (WHERE o.status = 'RESERVED') AS held,
+				       count(*) FILTER (WHERE o.status = 'PAID') AS paid,
+				       count(*) FILTER (WHERE o.status = 'EXPIRED') AS expired,
+				       count(*) FILTER (WHERE o.status = 'CANCELLED') AS cancelled
+				FROM sales s
+				LEFT JOIN orders o ON o.sale_id = s.id
+				WHERE s.id = :id
+				GROUP BY s.id
+				""")
+				.param("id", saleId)
+				.query(SaleStats.class)
+				.optional()
+				.orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND, "This sale doesn't exist."));
 	}
 
 	List<Sale> adminSales() {

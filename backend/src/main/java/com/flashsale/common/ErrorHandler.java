@@ -26,7 +26,7 @@ class ErrorHandler extends ResponseEntityExceptionHandler {
 
 	@ExceptionHandler
 	ResponseEntity<Object> handle(ApiException e) {
-		return answer(e.code, e.code.status, e.getMessage(), e.fieldErrors);
+		return answer(e.code(), e.code().status, e.getMessage(), e.extra);
 	}
 
 	@ExceptionHandler
@@ -50,7 +50,8 @@ class ErrorHandler extends ResponseEntityExceptionHandler {
 			HttpHeaders headers, HttpStatusCode status, WebRequest request) {
 		Map<String, String> fieldErrors = new TreeMap<>();
 		e.getFieldErrors().forEach(error -> fieldErrors.putIfAbsent(error.getField(), error.getDefaultMessage()));
-		return answer(ErrorCode.VALIDATION_FAILED, status, "Some fields are invalid.", fieldErrors);
+		return answer(ErrorCode.VALIDATION_FAILED, status, "Some fields are invalid.",
+				Map.of("errors", fieldErrors));
 	}
 
 	/** Errors that Spring finds itself, such as broken JSON, an unknown URL or a wrong HTTP method. */
@@ -69,14 +70,12 @@ class ErrorHandler extends ResponseEntityExceptionHandler {
 	}
 
 	private ResponseEntity<Object> answer(ErrorCode code, HttpStatusCode status, String detail,
-			Map<String, String> fieldErrors) {
+			Map<String, Object> extra) {
 		ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
 		problem.setTitle(code.title);
 		problem.setProperty("code", code);
 		problem.setProperty("requestId", MDC.get(RequestIdFilter.KEY));
-		if (!fieldErrors.isEmpty()) {
-			problem.setProperty("errors", fieldErrors);
-		}
+		extra.forEach(problem::setProperty);
 		return ResponseEntity.status(status).body(problem);
 	}
 }

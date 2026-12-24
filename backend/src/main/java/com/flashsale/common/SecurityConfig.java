@@ -1,10 +1,8 @@
 package com.flashsale.common;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import javax.crypto.SecretKey;
-import javax.crypto.spec.SecretKeySpec;
 
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -43,7 +41,13 @@ class SecurityConfig {
 				.authorizeHttpRequests(requests -> requests
 						.requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/login").permitAll()
 						.requestMatchers(HttpMethod.GET, "/api/sales", "/api/sales/*").permitAll()
+						.requestMatchers(HttpMethod.POST, "/api/races").permitAll()
+						.requestMatchers(HttpMethod.GET, "/api/races/*").permitAll()
+						// Protected by its signature, not by a login
+						.requestMatchers(HttpMethod.POST, "/api/webhooks/payments").permitAll()
 						.requestMatchers("/actuator/health/**").permitAll()
+						.requestMatchers(HttpMethod.POST, "/api/sales/*/reserve").hasRole("BUYER")
+						.requestMatchers("/api/orders/**").hasRole("BUYER")
 						.requestMatchers("/api/admin/**").hasRole("ADMIN")
 						.anyRequest().authenticated())
 				.oauth2ResourceServer(server -> server
@@ -68,11 +72,7 @@ class SecurityConfig {
 
 	@Bean
 	SecretKey jwtKey(@Value("${JWT_SECRET:}") String secret) {
-		byte[] bytes = secret.getBytes(StandardCharsets.UTF_8);
-		if (bytes.length < 32) {
-			throw new IllegalStateException("JWT_SECRET must be set and at least 32 bytes long. See .env.example.");
-		}
-		return new SecretKeySpec(bytes, "HmacSHA256");
+		return Secrets.hmacKey("JWT_SECRET", secret);
 	}
 
 	@Bean
@@ -96,7 +96,7 @@ class SecurityConfig {
 		var cors = new CorsConfiguration();
 		cors.setAllowedOrigins(List.of(frontendOrigin));
 		cors.setAllowedMethods(List.of("GET", "POST", "PUT"));
-		cors.setAllowedHeaders(List.of("Authorization", "Content-Type"));
+		cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "Idempotency-Key"));
 		var source = new UrlBasedCorsConfigurationSource();
 		source.registerCorsConfiguration("/**", cors);
 		return source;

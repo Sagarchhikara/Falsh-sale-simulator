@@ -1,35 +1,28 @@
 package com.flashsale.auth;
 
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
-import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
-import org.springframework.security.oauth2.jwt.JwsHeader;
-import org.springframework.security.oauth2.jwt.JwtClaimsSet;
-import org.springframework.security.oauth2.jwt.JwtEncoder;
-import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.stereotype.Service;
 
 import com.flashsale.common.ApiException;
 import com.flashsale.common.ErrorCode;
+import com.flashsale.common.Tokens;
 
 @Service
 class UserService {
 
-	private static final Duration TOKEN_LIFETIME = Duration.ofHours(2);
 	private static final int BCRYPT_MAX_BYTES = 72;
 
 	private final JdbcClient jdbc;
 	private final PasswordEncoder passwords;
-	private final JwtEncoder tokens;
+	private final Tokens tokens;
 	private final String hashForUnknownEmails;
 
-	UserService(JdbcClient jdbc, PasswordEncoder passwords, JwtEncoder tokens) {
+	UserService(JdbcClient jdbc, PasswordEncoder passwords, Tokens tokens) {
 		this.jdbc = jdbc;
 		this.passwords = passwords;
 		this.tokens = tokens;
@@ -66,7 +59,7 @@ class UserService {
 		if (user.isEmpty() || !matches) {
 			throw new ApiException(ErrorCode.BAD_CREDENTIALS, "The email or password is wrong.");
 		}
-		return createToken(user.get());
+		return tokens.create(user.get().id(), user.get().role().name());
 	}
 
 	User byId(UUID id) {
@@ -82,17 +75,5 @@ class UserService {
 				.param("email", email)
 				.query(User.class)
 				.optional();
-	}
-
-	private String createToken(User user) {
-		Instant now = Instant.now();
-		JwtClaimsSet claims = JwtClaimsSet.builder()
-				.subject(user.id().toString())
-				.claim("role", user.role().name())
-				.issuedAt(now)
-				.expiresAt(now.plus(TOKEN_LIFETIME))
-				.build();
-		JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
-		return tokens.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
 	}
 }
