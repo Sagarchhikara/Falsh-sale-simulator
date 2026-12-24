@@ -9,30 +9,8 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
-import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
-import org.springframework.jdbc.core.simple.JdbcClient;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.postgresql.PostgreSQLContainer;
 
-/** Starts the whole application against a real, temporary PostgreSQL. */
-@Testcontainers
-@SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
-class ApplicationTest {
-
-	@Container
-	@ServiceConnection
-	static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine");
-
-	@LocalServerPort
-	int port;
-
-	@Autowired
-	JdbcClient jdbc;
+class ApplicationTest extends IntegrationTest {
 
 	@Test
 	void healthIsUpIncludingTheDatabase() throws Exception {
@@ -50,6 +28,21 @@ class ApplicationTest {
 	}
 
 	@Test
+	void browserMayAskToSendATokenToTheApi() throws Exception {
+		HttpRequest preflight = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/admin/sales"))
+				.method("OPTIONS", HttpRequest.BodyPublishers.noBody())
+				.header("Origin", "http://localhost:5173")
+				.header("Access-Control-Request-Method", "POST")
+				.header("Access-Control-Request-Headers", "authorization,content-type")
+				.build();
+
+		HttpResponse<String> response = send(preflight);
+
+		assertThat(response.statusCode()).isEqualTo(200);
+		assertThat(response.headers().firstValue("Access-Control-Allow-Origin")).contains("http://localhost:5173");
+	}
+
+	@Test
 	void flywayRanTheFirstMigration() {
 		boolean success = jdbc.sql("SELECT success FROM flyway_schema_history WHERE version = '1'")
 				.query(Boolean.class)
@@ -59,9 +52,12 @@ class ApplicationTest {
 	}
 
 	private HttpResponse<String> getHealth(String origin) throws Exception {
-		HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/actuator/health"))
+		return send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/actuator/health"))
 				.header("Origin", origin)
-				.build();
+				.build());
+	}
+
+	private HttpResponse<String> send(HttpRequest request) throws Exception {
 		try (HttpClient client = HttpClient.newHttpClient()) {
 			return client.send(request, BodyHandlers.ofString());
 		}

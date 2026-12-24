@@ -14,7 +14,8 @@ management:
     health:
       # Names and statuses only. show-details would also reveal versions and disk paths.
       show-components: always
-  endpoints:
-    web:
-      cors:
-        allowed-origins: ${FRONTEND_ORIGIN:http://localhost:5173}
+
+logging:
+  pattern:
+    # The request ID set by RequestIdFilter; empty for background work
+    correlation: "[%X{requestId:-}] "
