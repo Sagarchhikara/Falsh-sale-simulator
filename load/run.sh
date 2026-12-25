@@ -39,6 +39,8 @@ echo "{\"scenario\":\"$scenario\",\"strategy\":\"$strategy\",\"buyers\":$buyers,
 api POST /api/admin/test-runs "$work/start" > "$work/run"
 run_id=$(field "$work/run" id)
 export SALE_ID=$(field "$work/run" saleId) BUYERS=$buyers
+# Tells a caller such as load/kill-server.sh which sale this run uses
+if [ -n "${SALE_ID_FILE:-}" ]; then echo "$SALE_ID" > "$SALE_ID_FILE"; fi
 python3 -c 'import json,sys; json.dump(json.load(open(sys.argv[1]))["tokens"], open(sys.argv[2], "w"))' "$work/run" "$work/tokens.json"
 
 echo "Running $scenario with $strategy..."
@@ -68,10 +70,10 @@ PY
 result="$root/load/results/$(date +%Y%m%d-%H%M%S)-$scenario-$strategy-pool${DB_POOL_SIZE:-10}.json"
 api POST "/api/admin/test-runs/$run_id/finish" "$work/summary.json" > "$work/finished"
 
-python3 - "$work/finished" "$result" "$scenario" "$strategy" <<'PY'
+python3 - "$work/finished" "$result" "$scenario" "$strategy" "$stock" <<'PY'
 import json, sys
 run = json.load(open(sys.argv[1]))
-scenario, strategy = sys.argv[3:]
+scenario, strategy, configured = sys.argv[3], sys.argv[4], int(sys.argv[5])
 s, stock, payments = run["summary"], run["summary"]["stock"], run["summary"]["payments"]
 json.dump({k: run[k] for k in ("id", "strategy", "config", "summary", "oversoldBy", "startedAt")}, open(sys.argv[2], "w"), indent=2)
 ms = lambda l: "p50 {p50:.1f}  p95 {p95:.1f}  p99 {p99:.1f} ms  ({count})".format(**l) if l else "none"
@@ -89,7 +91,8 @@ active = stock["held"] + stock["paid"]
 checks = {"nothing oversold": run["oversoldBy"] == 0, "stock difference is 0": stock["difference"] == 0,
           "no unexpected answers": s["wrongAnswers"] == 0}
 if scenario in ("rush", "big-rush", "retry"):
-    checks[f"exactly {stock['total']} orders"] = active == stock["total"]
+    # Compared with the stock this script asked for, not with what the server reports
+    checks[f"exactly {configured} orders"] = active == configured and stock["total"] == configured
 if scenario == "expiry":
     checks["no hold left over"] = stock["held"] == 0
     checks["some holds expired"] = stock["expired"] > 0
