@@ -4,11 +4,13 @@
 # Needs the backend with SPRING_PROFILES_ACTIVE=loadtest, python3, and either k6 or Docker.
 set -euo pipefail
 
-usage="Usage: load/run.sh rush|retry|expiry|late-payment NAIVE|ROW_LOCK|ATOMIC|REDIS|QUEUE"
+usage="Usage: load/run.sh rush|big-rush|retry|expiry|late-payment NAIVE|ROW_LOCK|ATOMIC|REDIS|QUEUE"
 scenario=${1:?$usage}
 strategy=${2:?$usage}
+stock=100 script=$scenario
 case $scenario in
   rush)         buyers=10000 hold=300 wait=0 ;;
+  big-rush)     buyers=10000 hold=300 wait=0 stock=10000 script=rush ;;
   retry)        buyers=2000  hold=300 wait=0 ;;
   expiry)       buyers=10000 hold=5   wait=10 ;;
   late-payment) buyers=100   hold=5   wait=25 ;;
@@ -33,7 +35,7 @@ python3 -c 'import json,os; print(json.dumps({"email": os.environ["ADMIN_EMAIL"]
 api POST /api/auth/login "$work/login" > "$work/session"
 token=$(field "$work/session" token)
 
-echo "{\"scenario\":\"$scenario\",\"strategy\":\"$strategy\",\"buyers\":$buyers,\"holdSeconds\":$hold}" > "$work/start"
+echo "{\"scenario\":\"$scenario\",\"strategy\":\"$strategy\",\"buyers\":$buyers,\"stock\":$stock,\"holdSeconds\":$hold}" > "$work/start"
 api POST /api/admin/test-runs "$work/start" > "$work/run"
 run_id=$(field "$work/run" id)
 export SALE_ID=$(field "$work/run" saleId) BUYERS=$buyers
@@ -41,12 +43,12 @@ python3 -c 'import json,sys; json.dump(json.load(open(sys.argv[1]))["tokens"], o
 
 echo "Running $scenario with $strategy..."
 if command -v k6 > /dev/null; then
-  TOKENS_FILE=$work/tokens.json SUMMARY_FILE=$work/summary.json k6 run --quiet "$root/load/scenarios/$scenario.js"
+  TOKENS_FILE=$work/tokens.json SUMMARY_FILE=$work/summary.json k6 run --quiet "$root/load/scenarios/$script.js"
 else
   docker run --rm --network host --user "$(id -u):$(id -g)" --security-opt label=disable \
     -v "$root/load/scenarios:/scenarios:ro" -v "$work:/work" \
     -e API_URL -e SALE_ID -e BUYERS -e TOKENS_FILE=/work/tokens.json -e SUMMARY_FILE=/work/summary.json \
-    grafana/k6:latest run --quiet "/scenarios/$scenario.js"
+    grafana/k6:latest run --quiet "/scenarios/$script.js"
 fi
 
 # Lets the last holds expire and the last payments arrive
@@ -85,8 +87,8 @@ if strategy == "NAIVE":
 active = stock["held"] + stock["paid"]
 checks = {"nothing oversold": run["oversoldBy"] == 0, "stock difference is 0": stock["difference"] == 0,
           "no unexpected answers": s["wrongAnswers"] == 0}
-if scenario in ("rush", "retry"):
-    checks["exactly 100 orders"] = active == 100
+if scenario in ("rush", "big-rush", "retry"):
+    checks[f"exactly {stock['total']} orders"] = active == stock["total"]
 if scenario == "expiry":
     checks["no hold left over"] = stock["held"] == 0
     checks["some holds expired"] = stock["expired"] > 0

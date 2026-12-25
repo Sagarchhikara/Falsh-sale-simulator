@@ -30,7 +30,7 @@ class TestRunTest extends IntegrationTest {
 	void badRunsAreRefused() {
 		String admin = adminToken();
 		assertThat(post("/api/admin/test-runs", admin,
-				Map.of("scenario", "rush", "strategy", "ATOMIC", "buyers", 10001, "holdSeconds", 300)).status()).isEqualTo(400);
+				Map.of("scenario", "rush", "strategy", "ATOMIC", "buyers", 10001, "stock", 100, "holdSeconds", 300)).status()).isEqualTo(400);
 		assertThat(get("/api/admin/test-runs/" + UUID.randomUUID(), admin).status()).isEqualTo(404);
 	}
 
@@ -38,7 +38,7 @@ class TestRunTest extends IntegrationTest {
 	private int run(String strategy) throws Exception {
 		String admin = adminToken();
 		Reply started = post("/api/admin/test-runs", admin,
-				Map.of("scenario", "rush", "strategy", strategy, "buyers", 300, "holdSeconds", 300));
+				Map.of("scenario", "rush", "strategy", strategy, "buyers", 300, "stock", 100, "holdSeconds", 300));
 		assertThat(started.status()).isEqualTo(201);
 		assertThat(started.body().path("tokens").size()).isEqualTo(300);
 		UUID sale = UUID.fromString(started.text("saleId"));

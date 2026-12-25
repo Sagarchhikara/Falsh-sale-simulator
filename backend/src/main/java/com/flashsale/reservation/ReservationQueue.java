@@ -1,10 +1,13 @@
 package com.flashsale.reservation;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,18 +21,21 @@ import org.springframework.data.redis.connection.stream.RecordId;
 import org.springframework.data.redis.connection.stream.StreamOffset;
 import org.springframework.data.redis.connection.stream.StreamReadOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import com.flashsale.common.ApiException;
 import com.flashsale.common.ErrorCode;
+import com.flashsale.reservation.ReservationService.Request;
+import com.flashsale.reservation.ReservationService.Result;
 
 import tools.jackson.databind.json.JsonMapper;
 
 /**
  * QUEUE: accepts a request at once and answers it a little later. The buyer gets a ticket and asks for the result. The
- * worker takes requests in the order they came and reserves like ATOMIC. A request may be delivered twice; its
- * idempotency key makes the second delivery harmless.
+ * worker takes requests in the order they came and saves up to one batch of them in a single transaction. A request may
+ * be delivered twice; its idempotency key makes the second delivery harmless.
  */
 @Component
 class ReservationQueue {
@@ -40,6 +46,15 @@ class ReservationQueue {
 	private static final int BATCH = 50;
 	private static final Duration DEAD_AFTER = Duration.ofSeconds(10);
 	private static final Duration KEEP_ANSWER = Duration.ofMinutes(10);
+
+	/** Saves each answer and takes its request out of the queue, all in one step. */
+	private static final RedisScript<Void> SAVE_ANSWERS = RedisScript.of("""
+			for i = 2, #KEYS do
+			  redis.call('SET', KEYS[i], ARGV[2 * i], 'EX', ARGV[2])
+			  redis.call('XACK', KEYS[1], ARGV[1], ARGV[2 * i - 1])
+			  redis.call('XDEL', KEYS[1], ARGV[2 * i - 1])
+			end
+			""", Void.class);
 
 	/** What the buyer would have heard without a queue: a reservation or a refusal. */
 	private record Answer(Reservation reservation, ErrorCode refusal, String detail, Map<String, Object> extra) {
@@ -93,7 +108,7 @@ class ReservationQueue {
 		List<MapRecord<String, String, String>> requests;
 		do {
 			requests = redis.ask(this::nextRequests).orElse(List.of());
-			requests.forEach(this::handle);
+			handle(requests);
 		}
 		while (!requests.isEmpty());
 	}
@@ -114,7 +129,7 @@ class ReservationQueue {
 	/** A worker that died leaves requests without an answer. After 10 seconds another worker takes them over. */
 	@Scheduled(initialDelay = 5000, fixedDelay = 5000)
 	void takeOver() {
-		redis.ask(r -> {
+		handle(redis.ask(r -> {
 			var stream = r.<String, String>opsForStream();
 			RecordId[] unanswered = stream.pending(STREAM, WORKERS, Range.unbounded(), BATCH, DEAD_AFTER)
 					.stream()
@@ -122,32 +137,72 @@ class ReservationQueue {
 					.toArray(RecordId[]::new);
 			return unanswered.length == 0 ? null
 					: stream.claim(STREAM, WORKERS, worker.getName(), DEAD_AFTER, unanswered);
-		}).orElse(List.of()).forEach(this::handle);
+		}).orElse(List.of()));
 	}
 
-	private void handle(MapRecord<String, String, String> request) {
-		Map<String, String> fields = request.getValue();
-		UUID userId = UUID.fromString(fields.get("user"));
-		Answer answer;
+	private void handle(List<MapRecord<String, String, String>> requests) {
+		requests.stream()
+				.collect(Collectors.groupingBy(request -> UUID.fromString(request.getValue().get("sale")),
+						LinkedHashMap::new, Collectors.toList()))
+				.forEach(this::handleSale);
+	}
+
+	/** One transaction for all requests is much faster than one each, because only one buyer at a time can commit. */
+	private void handleSale(UUID saleId, List<MapRecord<String, String, String>> requests) {
+		long start = System.nanoTime();
+		List<Result> results;
 		try {
-			answer = new Answer(metrics.measure(() -> reservations.reserve(UUID.fromString(fields.get("sale")), userId,
-					UUID.fromString(fields.get("key")))), null, null, null);
+			results = reservations.reserveAll(saleId, requests.stream().map(ReservationQueue::toRequest).toList());
+		}
+		catch (RuntimeException e) {
+			// Nothing was saved. One request can be the reason, so the others mustn't fail with it.
+			log.warn("A batch of {} requests for sale {} failed, trying each alone: {}", requests.size(), saleId,
+					e.getMessage());
+			requests.forEach(request -> handleAlone(saleId, request));
+			return;
+		}
+		metrics.add(results, System.nanoTime() - start);
+		answer(requests, results);
+	}
+
+	private void handleAlone(UUID saleId, MapRecord<String, String, String> message) {
+		Request request = toRequest(message);
+		Result result;
+		try {
+			result = new Result(metrics.measure(() -> reservations.reserve(saleId, request.userId(), request.key())), null);
 		}
 		catch (ApiException e) {
-			answer = new Answer(null, e.code(), e.getMessage(), e.extra());
+			result = new Result(null, e);
 		}
 		catch (RuntimeException e) {
 			// Nothing was decided, for example because the database is down. takeOver() will try it again.
-			log.error("Request {} failed and stays in the queue", request.getId(), e);
+			log.error("Request {} failed and stays in the queue", message.getId(), e);
 			return;
 		}
-		String text = json.writeValueAsString(answer);
-		redis.ask(r -> {
-			// In this order, a crash can repeat a request but never lose its answer.
-			r.opsForValue().set(answerName(userId, request.getId().getValue()), text, KEEP_ANSWER);
-			r.opsForStream().acknowledge(STREAM, WORKERS, request.getId());
-			return r.opsForStream().delete(STREAM, request.getId());
-		});
+		answer(List.of(message), List.of(result));
+	}
+
+	private static Request toRequest(MapRecord<String, String, String> message) {
+		return new Request(UUID.fromString(message.getValue().get("user")), UUID.fromString(message.getValue().get("key")));
+	}
+
+	/** Runs after the database commit. A crash before it repeats the requests, which their keys make harmless. */
+	private void answer(List<MapRecord<String, String, String>> requests, List<Result> results) {
+		List<String> names = new ArrayList<>(List.of(STREAM));
+		List<String> values = new ArrayList<>(List.of(WORKERS, String.valueOf(KEEP_ANSWER.toSeconds())));
+		for (int i = 0; i < requests.size(); i++) {
+			String ticket = requests.get(i).getId().getValue();
+			names.add(answerName(toRequest(requests.get(i)).userId(), ticket));
+			values.add(ticket);
+			values.add(json.writeValueAsString(toAnswer(results.get(i))));
+		}
+		redis.ask(r -> r.execute(SAVE_ANSWERS, names, values.toArray()));
+	}
+
+	private static Answer toAnswer(Result result) {
+		ApiException refusal = result.refusal();
+		return refusal == null ? new Answer(result.reservation(), null, null, null)
+				: new Answer(null, refusal.code(), refusal.getMessage(), refusal.extra());
 	}
 
 	/** The buyer's ID is part of the name, so a ticket is useless to anyone else. */

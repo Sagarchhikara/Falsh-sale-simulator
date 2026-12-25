@@ -1,5 +1,6 @@
 package com.flashsale.reservation;
 
+import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.LongAdder;
@@ -9,6 +10,7 @@ import org.springframework.stereotype.Component;
 
 import com.flashsale.common.ApiException;
 import com.flashsale.common.ErrorCode;
+import com.flashsale.reservation.ReservationService.Result;
 
 /** Counts reserve requests for the dashboard. These numbers are only for watching; k6 measures the real results. */
 @Component
@@ -55,6 +57,20 @@ public class LiveMetrics {
 			if (bucket != null) {
 				bucket.nanos.add(System.nanoTime() - start);
 			}
+		}
+	}
+
+	/** For requests that were answered together, so each of them took the whole time. */
+	void add(List<Result> results, long nanos) {
+		Bucket bucket = current;
+		for (Result result : results) {
+			if (result.reservation() != null && result.reservation().isNew()) {
+				bucket.reserved.increment();
+			}
+			if (result.refusal() != null && result.refusal().code() == ErrorCode.SOLD_OUT) {
+				bucket.soldOut.increment();
+			}
+			bucket.nanos.add(nanos);
 		}
 	}
 

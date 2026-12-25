@@ -5,6 +5,7 @@ import static org.awaitility.Awaitility.await;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -20,6 +21,9 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 
 import com.flashsale.IntegrationTest;
+import com.flashsale.common.ApiException;
+import com.flashsale.common.ErrorCode;
+import com.flashsale.reservation.ReservationService.Request;
 
 class ReservationQueueTest extends IntegrationTest {
 
@@ -62,6 +66,80 @@ class ReservationQueueTest extends IntegrationTest {
 		assertThat(IntStream.range(0, 5).mapToObj(i -> answer(accepted.get(i), buyers.get(i))).toList())
 				.extracting(reply -> reply.status() == 201 ? "RESERVED" : reply.text("code"))
 				.containsExactly("RESERVED", "RESERVED", "SOLD_OUT", "SOLD_OUT", "SOLD_OUT");
+	}
+
+	@Test
+	void waitingRequestsAreSavedInOneTransaction() throws Exception {
+		UUID sale = openSale("QUEUE", 41);
+		List<Press> presses = buyers(41).stream().map(buyer -> new Press(buyer, UUID.randomUUID())).toList();
+
+		assertThat(inOneBatch(sale, presses)).extracting(Reply::status).containsOnly(201);
+
+		assertThat(transactions(sale)).as("the first request alone, then all others").isEqualTo(2);
+		assertThat(stockDifference(sale)).isZero();
+	}
+
+	/** Every way a request can end, with requests in one batch that depend on each other. */
+	@Test
+	void aBatchAnswersLikeOneRequestAfterTheOther() throws Exception {
+		UUID alone = openSale("ATOMIC", 3);
+		UUID batched = openSale("QUEUE", 3);
+
+		List<Reply> expected = everyKindOfRequest().stream().map(press -> reserve(alone, press.buyer(), press.key())).toList();
+		List<Reply> actual = inOneBatch(batched, everyKindOfRequest());
+
+		assertThat(summary(actual)).containsExactly("201", "201", "200", "ALREADY_ORDERED", "IDEMPOTENCY_KEY_REUSED",
+				"201", "SOLD_OUT", "200", "SOLD_OUT").isEqualTo(summary(expected));
+		assertThat(actual.get(2).text("orderId")).isEqualTo(actual.get(1).text("orderId"));
+		assertThat(actual.get(3).text("orderId")).isEqualTo(actual.get(1).text("orderId"));
+		assertThat(actual.get(7).text("orderId")).isEqualTo(actual.get(1).text("orderId"));
+		assertThat(stockDifference(batched)).isZero();
+		assertThat(transactions(batched)).as("the batch wasn't split up").isEqualTo(2);
+	}
+
+	@Test
+	void oneFailingRequestChangesNothingForTheOthersInItsBatch() throws Exception {
+		UUID sale = openSale("QUEUE", 20);
+		List<Press> presses = buyers(20).stream().map(buyer -> new Press(buyer, UUID.randomUUID())).toList();
+		UUID missing = userId(presses.get(10).buyer());
+		jdbc.sql("DELETE FROM users WHERE id = :id").param("id", missing).update();
+
+		List<Reply> accepted = pressWhileTheWorkerWaits(sale, presses);
+
+		for (int i = 0; i < 20; i++) {
+			if (i != 10) {
+				assertThat(answer(accepted.get(i), presses.get(i).buyer()).status()).as("request " + i).isEqualTo(201);
+			}
+		}
+		assertThat(ticket(accepted.get(10), presses.get(10).buyer()).status()).as("still waiting").isEqualTo(202);
+		assertThat(orders(sale)).isEqualTo(19);
+		assertThat(stockDifference(sale)).isZero();
+		jdbc.sql("INSERT INTO users (id, email, password_hash, role) VALUES (:id, :id || '@example.com', '!', 'BUYER')")
+				.param("id", missing).update();
+		assertThat(answer(accepted.get(10), presses.get(10).buyer()).status()).isEqualTo(201);
+	}
+
+	/** When Redis dies, a buyer sends a request again that a worker already has, so a batch and a single request meet. */
+	@Test
+	void aRequestInABatchAndOnItsOwnNeverDeadlocks() throws Exception {
+		List<UUID> buyers = buyers(40).stream().map(IntegrationTest::userId).toList();
+		for (int round = 0; round < 20; round++) {
+			UUID sale = openSale("QUEUE", 30);
+			List<Request> requests = buyers.stream().map(buyer -> new Request(buyer, UUID.randomUUID())).toList();
+			together(84, i -> {
+				if (i % 21 == 0) {
+					List<Request> shuffled = new ArrayList<>(requests);
+					Collections.shuffle(shuffled);
+					reservations.reserveAll(sale, shuffled);
+				}
+				else {
+					reserveOrHearSoldOut(sale, requests.get(i % 40));
+				}
+				return null;
+			});
+			assertThat(orders(sale)).isEqualTo(30);
+			assertThat(stockDifference(sale)).isZero();
+		}
 	}
 
 	@Test
@@ -149,6 +227,63 @@ class ReservationQueueTest extends IntegrationTest {
 			assertThat(get("/api/tickets/" + wrong, buyer).status()).as(wrong).isEqualTo(404);
 		}
 		assertThat(redisIsUp()).as("a wrong ticket must not look like a broken Redis").isTrue();
+	}
+
+	private void reserveOrHearSoldOut(UUID sale, Request request) {
+		try {
+			reservations.reserve(sale, request.userId(), request.key());
+		}
+		catch (ApiException e) {
+			assertThat(e.code()).isEqualTo(ErrorCode.SOLD_OUT);
+		}
+	}
+
+	private record Press(String buyer, UUID key) {
+	}
+
+	/** For a sale with 3 units. */
+	private List<Press> everyKindOfRequest() {
+		String anna = newBuyerToken();
+		String ben = newBuyerToken();
+		var annasFirst = new Press(anna, UUID.randomUUID());
+		var annasSecond = new Press(anna, UUID.randomUUID());
+		var bensOldKey = new Press(ben, UUID.randomUUID());
+		reserve(openSale("ATOMIC", 1), ben, bensOldKey.key());
+		return List.of(new Press(newBuyerToken(), UUID.randomUUID()), annasFirst, annasFirst, annasSecond, bensOldKey,
+				new Press(newBuyerToken(), UUID.randomUUID()), new Press(newBuyerToken(), UUID.randomUUID()), annasFirst,
+				annasSecond);
+	}
+
+	private List<Reply> inOneBatch(UUID sale, List<Press> presses) throws Exception {
+		List<Reply> accepted = pressWhileTheWorkerWaits(sale, presses);
+		return IntStream.range(0, presses.size()).mapToObj(i -> answer(accepted.get(i), presses.get(i).buyer())).toList();
+	}
+
+	/** The worker gets stuck on the first request. All others wait together, so they become its next batch. */
+	private List<Reply> pressWhileTheWorkerWaits(UUID sale, List<Press> presses) throws Exception {
+		List<Reply> accepted = new ArrayList<>();
+		try (var blocker = pool.getConnection(); var statement = blocker.createStatement()) {
+			blocker.setAutoCommit(false);
+			statement.execute("LOCK TABLE idempotency_keys");
+			for (Press press : presses) {
+				accepted.add(pressBuy(sale, press.buyer(), press.key()));
+				if (accepted.size() == 1) {
+					pause(300);
+				}
+			}
+			blocker.rollback();
+		}
+		return accepted;
+	}
+
+	/** PostgreSQL writes the ID of the transaction that saved a row into its hidden column xmin. */
+	private int transactions(UUID sale) {
+		return jdbc.sql("SELECT count(DISTINCT xmin::text) FROM orders WHERE sale_id = :id").param("id", sale)
+				.query(Integer.class).single();
+	}
+
+	private static List<String> summary(List<Reply> replies) {
+		return replies.stream().map(reply -> reply.status() < 300 ? "" + reply.status() : reply.text("code")).toList();
 	}
 
 	private List<String> buyers(int count) {
