@@ -2,12 +2,10 @@ package com.flashsale.reservation;
 
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -140,11 +138,22 @@ class ReservationQueue {
 		}).orElse(List.of()));
 	}
 
+	/**
+	 * Requests for one sale that come one after another share a transaction. The order across sales stays as it came,
+	 * because the first request with an idempotency key must be the one that claims it.
+	 */
 	private void handle(List<MapRecord<String, String, String>> requests) {
-		requests.stream()
-				.collect(Collectors.groupingBy(request -> UUID.fromString(request.getValue().get("sale")),
-						LinkedHashMap::new, Collectors.toList()))
-				.forEach(this::handleSale);
+		int first = 0;
+		for (int i = 1; i <= requests.size(); i++) {
+			if (i == requests.size() || !saleOf(requests.get(i)).equals(saleOf(requests.get(first)))) {
+				handleSale(saleOf(requests.get(first)), requests.subList(first, i));
+				first = i;
+			}
+		}
+	}
+
+	private static UUID saleOf(MapRecord<String, String, String> message) {
+		return UUID.fromString(message.getValue().get("sale"));
 	}
 
 	/** One transaction for all requests is much faster than one each, because only one buyer at a time can commit. */

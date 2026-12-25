@@ -97,6 +97,32 @@ class ReservationQueueTest extends IntegrationTest {
 		assertThat(transactions(batched)).as("the batch wasn't split up").isEqualTo(2);
 	}
 
+	/** A request for another sale in the middle of a batch keeps its place, so it claims its key first. */
+	@Test
+	void requestsForDifferentSalesKeepTheirOrder() throws Exception {
+		UUID first = openSale("QUEUE", 3);
+		UUID second = openSale("QUEUE", 3);
+		String anna = newBuyerToken();
+		String ben = newBuyerToken();
+		UUID annasKey = UUID.randomUUID();
+		List<Reply> accepted = new ArrayList<>();
+		try (var blocker = pool.getConnection(); var statement = blocker.createStatement()) {
+			blocker.setAutoCommit(false);
+			statement.execute("LOCK TABLE idempotency_keys");
+			accepted.add(pressBuy(first, newBuyerToken(), UUID.randomUUID()));
+			awaitTheWorkerWaitsForTheLock();
+			accepted.add(pressBuy(first, ben, UUID.randomUUID()));
+			accepted.add(pressBuy(second, anna, annasKey));
+			accepted.add(pressBuy(first, anna, annasKey));
+			blocker.rollback();
+		}
+
+		assertThat(answer(accepted.get(1), ben).status()).isEqualTo(201);
+		assertThat(answer(accepted.get(2), anna).status()).as("the earlier request keeps the key").isEqualTo(201);
+		assertThat(answer(accepted.get(3), anna).text("code")).isEqualTo("IDEMPOTENCY_KEY_REUSED");
+		assertThat(orders(second)).isEqualTo(1);
+	}
+
 	@Test
 	void oneFailingRequestChangesNothingForTheOthersInItsBatch() throws Exception {
 		UUID sale = openSale("QUEUE", 20);
@@ -268,12 +294,19 @@ class ReservationQueueTest extends IntegrationTest {
 			for (Press press : presses) {
 				accepted.add(pressBuy(sale, press.buyer(), press.key()));
 				if (accepted.size() == 1) {
-					pause(300);
+					awaitTheWorkerWaitsForTheLock();
 				}
 			}
 			blocker.rollback();
 		}
 		return accepted;
+	}
+
+	/** The worker has taken the first request and its transaction waits for the table the test locked. */
+	private void awaitTheWorkerWaitsForTheLock() {
+		await().atMost(Duration.ofSeconds(10)).until(() -> jdbc.sql("""
+				SELECT count(*) FROM pg_locks WHERE relation = 'idempotency_keys'::regclass AND NOT granted
+				""").query(Integer.class).single() > 0);
 	}
 
 	/** PostgreSQL writes the ID of the transaction that saved a row into its hidden column xmin. */
