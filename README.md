@@ -2,6 +2,8 @@
 
 100 units, 10,000 buyers, and no unit is ever sold twice. This Java and React service sells the same stock in five different ways and measures each one. The first way is broken on purpose.
 
+The hard part is selling fast: every buyer needs the same database row. One correct `UPDATE` manages 448 sales a second on a laptop, and saving waiting orders in batches manages 3,223. Killing one of three servers in the middle of a sale loses no order.
+
 ![A race between the broken and the fixed checkout](docs/race.gif)
 
 *A real race, slowed down: 100 buyers want 10 units. The broken checkout made 88 orders and the fixed one exactly 10.*
@@ -10,32 +12,65 @@
 
 ## Results
 
-10,000 buyers try once each to buy one of 100 units, 500 at a time. Each number is the median of 3 runs.
+### When every request is a sale
+
+10,000 buyers want 10,000 units of one product, 500 buyers at a time. All of them need the same database row.
+
+| Strategy | Sales/s | p50 (ms) | p95 (ms) | p99 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| ROW_LOCK | 294 | 1,661 | 1,910 | 2,150 |
+| ATOMIC | 448 | 1,113 | 1,182 | 1,216 |
+| REDIS | 449 | 1,131 | 1,238 | 1,281 |
+| QUEUE, one order per transaction | 192 | 2,589 | 2,772 | 2,883 |
+| **QUEUE, up to 50 orders per transaction** | **3,223** | 127 | 231 | 245 |
+
+Every run ended with exactly 10,000 orders.
+
+- **One `UPDATE` is correct, but slow here.** Each sale locks the row until its commit is safely on disk, so sales can only finish one after another. With that wait for the disk turned off as an experiment, ATOMIC went from 448 to between 1,600 and 2,200 a second.
+- **Redis doesn't help.** It is good at turning buyers away, and here nobody is turned away.
+- **Batches do.** The queue worker saves up to 50 orders with one commit, about 7 times as many sales a second as ATOMIC. Its limit in this test is partly the buyers, who ask for their result only every 100 ms.
+
+### When a server dies in the middle of the sale
+
+The same sale on three servers behind a load balancer. One server is killed after about 2,000 orders, and buyers who got no answer send the same request again.
+
+| Strategy | Requests sent again | Orders | Sold twice or lost | Longest wait (s) |
+| --- | ---: | ---: | ---: | ---: |
+| ROW_LOCK | 169 | 10,000 | 0 | 3.7 |
+| ATOMIC | 194 | 10,000 | 0 | 4.3 |
+| REDIS | 183 | 10,000 | 0 | 3.6 |
+| QUEUE (3 runs) | 18 to 43 | 10,000 | 0 | 1.5 to 14.4 |
+
+QUEUE has the longest wait, because another worker takes over a dead worker's requests only after 10 seconds.
+
+### When almost everybody is refused
+
+10,000 buyers try once each to buy one of 100 units, 500 at a time.
 
 | Strategy | Oversold by | Requests/s | p50 (ms) | p95 (ms) | p99 (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| NAIVE | **1,065** | 3,241 | 35 | 1,014 | 1,073 |
-| ROW_LOCK | 0 | 9,531 | 30 | 202 | 387 |
-| ATOMIC | 0 | 11,060 | 32 | 129 | 224 |
-| REDIS | 0 | 20,589 | 15 | 28 | 55 |
-| QUEUE | 0 | 1,347 | 327 | 517 | 646 |
+| NAIVE | **1,021** | 3,291 | 36 | 1,021 | 1,118 |
+| ROW_LOCK | 0 | 9,936 | 31 | 176 | 341 |
+| ATOMIC | 0 | 10,742 | 33 | 134 | 235 |
+| REDIS | 0 | 21,371 | 15 | 31 | 57 |
+| QUEUE | 0 | 3,713 | 131 | 162 | 178 |
 
-- **NAIVE** sold 1,065 units that don't exist. It is slow as well, because more than 1,000 buyers write the same row one after another.
+- **NAIVE** sold 1,021 units that don't exist. It is slow as well, because more than 1,000 buyers write the same row one after another.
 - **ATOMIC** beats **ROW_LOCK** because it locks the sale only for its last step, so buyers wait less.
-- **REDIS** answers almost twice as many requests, because most refusals never reach the database.
-- **QUEUE** is the slowest on purpose. One worker handles requests in order, about 1,350 a second. In return, a rush uses only one database connection.
+- **REDIS** answers about twice as many requests, because most refusals never reach the database.
+- **QUEUE** makes everybody wait for the worker, also for a "no".
 
 A refusal is much cheaper than a sale, so here are both on their own:
 
 | Strategy | Sale p50 (ms) | Sale p95 (ms) | Refusal p50 (ms) | Refusal p95 (ms) |
 | --- | ---: | ---: | ---: | ---: |
-| NAIVE | 993 | 1,084 | 34 | 240 |
-| ROW_LOCK | 169 | 312 | 30 | 109 |
-| ATOMIC | 107 | 183 | 32 | 98 |
-| REDIS | 252 | 444 | 15 | 27 |
-| QUEUE | 236 | 430 | 327 | 517 |
+| NAIVE | 968 | 1,127 | 35 | 321 |
+| ROW_LOCK | 148 | 292 | 31 | 100 |
+| ATOMIC | 102 | 198 | 33 | 97 |
+| REDIS | 287 | 446 | 15 | 29 |
+| QUEUE | 134 | 144 | 131 | 161 |
 
-REDIS is the fastest at saying no, but its 100 sales take longer than with ATOMIC. The gate itself isn't slow: with only 100 buyers, and so no refusals, a sale takes about 100 ms with either strategy. In the rush, the sales share the computer with about 20,000 refusals a second.
+So the best strategy depends on the sale: REDIS for few units and a big crowd, QUEUE when there is a lot to sell, and ATOMIC when simple is good enough.
 
 ATOMIC again, with more database connections:
 
@@ -47,7 +82,7 @@ ATOMIC again, with more database connections:
 
 More connections don't help. Requests do wait for a connection: with 10 of them, 190 of the service's 200 request threads were waiting for one. But every buyer in a sale needs the same row, so extra connections mostly wait for each other. With 10 connections they spent about an eighth of their busy time waiting for locks, and with 50 about half.
 
-**How this was measured:** on a laptop with an Intel Core i7-13650HX (20 threads) and 15 GB of memory, on 24 December 2026, after a warm-up, with 10 database connections unless the table says otherwise. k6 and the service share that computer, so use these numbers to compare the strategies, not as a promise about a real server. Latency is the time until a buyer has a final answer; for QUEUE that includes asking for the result every 100 ms. Each run and its settings are saved in [load/results](load/results). Its `early` folder holds older runs from before the code was finished.
+**How this was measured:** on a laptop with an Intel Core i7-13650HX (20 threads) and 15 GB of memory, on 24 and 25 December 2026, after a warm-up. Numbers are the median of 3 runs, except in the test with the killed server, with 10 database connections unless the table says otherwise. k6 and the service share that computer, so use these numbers to compare the strategies, not as a promise about a real server. Latency is the time until a buyer has a final answer; for QUEUE that includes asking for the result every 100 ms. Each run and its settings are saved in [load/results](load/results). Its `early` folder holds older runs, including the ones with one order per transaction.
 
 ## How a unit is sold
 
@@ -59,7 +94,7 @@ Every reservation is one short database transaction. It stores the request's ID,
 | ROW_LOCK | Locks the sale's row first, so buyers pass one at a time. |
 | ATOMIC | One `UPDATE ... WHERE available_stock > 0` checks and takes the unit together. |
 | REDIS | A script in Redis turns most buyers away once the stock is gone. Everyone else goes through ATOMIC. |
-| QUEUE | The buyer gets a ticket at once. A worker takes requests in order and uses ATOMIC. |
+| QUEUE | The buyer gets a ticket at once. A worker takes up to 50 requests in order and saves their orders in one transaction. |
 
 The database also enforces the other rules:
 
@@ -68,6 +103,14 @@ The database also enforces the other rules:
 - **Payment or expiry, never both:** each one changes the order only while it is still held, so the first to commit wins. A payment that comes too late is refunded.
 
 If Redis stops, REDIS and QUEUE sales go straight to PostgreSQL and still never oversell.
+
+## The hard parts
+
+- **One bad request in a batch.** A transaction is all or nothing, so one request that fails would undo the other 49. The worker then handles each of them alone. A test puts a failing request in the middle of a batch.
+- **A deadlock between a batch and a single request.** If Redis dies, a buyer sends a request again that a worker already has. Each side could then hold what the other needs. Both now lock the sale first. Without that, the test fails with PostgreSQL's `deadlock detected`.
+- **A deadlock between expiry and ROW_LOCK.** The first design locked orders and then the sale, while buyers did it the other way round. A test found it, and the fix is again one fixed order.
+- **A server that dies after saving but before answering.** The buyer can't know whether they have a unit. The same request ID gives them the order that was already saved.
+- **Redis and PostgreSQL disagree after a crash.** A check every 10 seconds compares both and repairs a difference it sees twice in a row.
 
 ## Architecture
 
@@ -119,12 +162,20 @@ load/run.sh rush ATOMIC
 
 | Scenario | What happens |
 | --- | --- |
-| `rush` | 10,000 buyers try once each |
+| `rush` | 10,000 buyers try once each for 100 units |
+| `big-rush` | 10,000 buyers try once each for 10,000 units |
 | `retry` | 2,000 buyers send the same request 5 times in parallel |
 | `expiry` | Holds last 5 seconds, about half the buyers pay, and units go back on sale for a minute |
 | `late-payment` | Every payment arrives after its hold has ended |
 
 The strategy is `NAIVE`, `ROW_LOCK`, `ATOMIC`, `REDIS` or `QUEUE`. The script checks the stock in the database afterwards and prints PASS or FAIL for each rule. To watch a run live, log in as the admin and open **Load tests**.
+
+This one starts three servers behind a load balancer and kills one during a `big-rush`:
+
+```bash
+load/kill-server.sh QUEUE
+docker compose up -d --remove-orphans    # back to one server
+```
 
 ## Run the tests
 

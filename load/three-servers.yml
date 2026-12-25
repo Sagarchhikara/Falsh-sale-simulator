@@ -1,0 +1,36 @@
+# For tests only: three copies of the backend behind a load balancer on the usual port.
+# load/kill-server.sh uses it together with docker-compose.yml.
+services:
+  backend:
+    ports: !reset []
+    deploy:
+      replicas: 3
+
+  balancer:
+    image: nginx:alpine
+    ports:
+      - "127.0.0.1:8080:80"
+    configs:
+      - source: balancer
+        target: /etc/nginx/conf.d/default.conf
+    depends_on:
+      - backend
+
+configs:
+  balancer:
+    content: |
+      upstream backends {
+        server backend:8080;  # Docker answers with the addresses of all three
+        keepalive 64;
+      }
+      server {
+        listen 80;
+        location / {
+          proxy_pass http://backends;
+          proxy_http_version 1.1;
+          proxy_set_header Connection "";
+          proxy_set_header Host $$host;
+          proxy_set_header X-Forwarded-For $$remote_addr;
+          proxy_connect_timeout 1s;
+        }
+      }

@@ -85,3 +85,17 @@
 - **Each running copy of the app has one worker.** Another worker takes over any request that was left without an answer for 10 seconds.
 - **Redis writes its changes to disk every second**, so a restart keeps the waiting requests.
 - **One known limit:** Redis can lose its last second of changes when it restarts. A request that was already refused may then be handled again. If a unit has come back in the meantime, that buyer gets a hold they don't know about, and it expires like any other.
+
+## Phase 11
+
+- **A sale with 10,000 units showed what 100 units hide.** With 100 units, 99 of 100 answers are refusals. When every answer is a sale, ATOMIC falls to about 450 a second, because each commit waits for the disk while it holds the sale's row.
+- **The QUEUE worker decides a whole batch in Java, but only while it holds the lock on the sale.** The unique indexes and `available_stock >= :units` still refuse a wrong decision.
+- **A batch that fails is repeated one request at a time.** That is slower but simple, and it only happens after an error.
+- **QUEUE sales now lock like ROW_LOCK when a request comes without the queue.** With ATOMIC, a batch and a single copy of the same request deadlocked in a test.
+- **The batch size stays at 50.** Other sizes weren't measured.
+
+## Phase 12
+
+- **The load balancer is only for tests.** The normal setup still has one server.
+- **It doesn't repeat purchases by itself.** The buyer's page does that, with the same request ID.
+- **Known limits with several servers:** each one has its own live numbers and its own limit of 5 races a minute, so the dashboard can be incomplete during such a test.

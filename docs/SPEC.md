@@ -179,12 +179,13 @@ Eleven features make up the product; F1 to F9 and F11 are version 1, and F10 is 
 ### F10. Redis and queue strategies (version 2)
 
 - **Redis gate:** rejects sold-out buyers before they reach the database.
-- **Queue:** accepts the request at once, processes requests in order, and lets the buyer’s page check for the result.
+- **Queue:** accepts the request at once, processes requests in order, and lets the buyer’s page check for the result. The worker saves up to one batch of orders in a single transaction.
 
 **Done when**
 
 - Stopping Redis during a test never causes overselling.
 - Both strategies pass every F4, F5 and F7 check.
+- A request in a batch gets the same answer as it would alone, and one that fails changes nothing for the others.
 
 ### F11. Race demo (public, version 1)
 
@@ -307,7 +308,7 @@ Each strategy is one class behind a `ReservationStrategy` interface, chosen by t
 | ROW\_LOCK | Locks the sale row, checks stock, then reduces it | Correct; buyers wait in line for the lock |
 | ATOMIC | One UPDATE that checks and reduces together | Correct; holds the lock for less time |
 | REDIS (v2) | Redis script first, then ATOMIC | Correct; most sold-out requests skip the database |
-| QUEUE (v2) | Request joins a stream, workers run ATOMIC | Correct; the answer arrives a little later |
+| QUEUE (v2) | Request joins a stream, workers take units for a whole batch at once | Correct; the answer arrives a little later |
 
 The ATOMIC statement:
 
@@ -389,6 +390,9 @@ Payment, expiry and cancellation all require the order to still be RESERVED. Pos
 - The API adds the request to a Redis Stream and returns 202 with a ticket ID.
 - Workers read in batches and acknowledge a message only after the database commit.
 - A message may be delivered twice. The idempotency key makes the second delivery harmless.
+- The requests of one batch for the same sale share one transaction. It locks the sale row, decides each request in order, inserts all keys and orders, and takes all units with one conditional UPDATE.
+- If that transaction fails for any reason, nothing of it is saved, and the worker handles each of its requests alone.
+- Every reservation of a QUEUE sale locks the sale row before its inserts, also when Redis is down. Otherwise a batch and a single request could deadlock.
 
 ## API specification
 
@@ -697,11 +701,12 @@ The numbers above are examples. A real response has both sides and all 100 attem
 
 ## Load testing
 
-Four k6 scenarios prove the rules, and the first one also produces the latency numbers for the resume. Each run uses a fresh sale, so earlier runs can’t affect it.
+Five k6 scenarios prove the rules, and the first one also produces the latency numbers for the resume. Each run uses a fresh sale, so earlier runs can’t affect it.
 
 | Scenario | What it does | Must be true at the end |
 | --- | --- | --- |
 | Rush | 10,000 buyers try once each for 100 units, 500 at a time | Exactly 100 orders in fixed strategies |
+| Big rush | 10,000 buyers try once each for 10,000 units, 500 at a time, so every request is a sale | Exactly 10,000 orders in fixed strategies |
 | Retry storm | 2,000 buyers send the same request 5 times in parallel | At most one order per buyer; 100 in total |
 | Expiry churn | 5-second holds for 60 seconds; about half the buyers pay | Stock rule difference is 0 |
 | Late payment | 5-second holds with slow payments | Every late success is refunded; no expired order becomes paid |
@@ -816,6 +821,8 @@ The agent builds one phase at a time and stops at each check. Version 1 is finis
 | 8. Results | 3 runs per strategy, README, demo video, deployment | Results table filled with measured numbers |
 | 9. Redis (v2) | REDIS strategy and its recovery check | Stopping Redis mid-test never oversells |
 | 10. Queue (v2) | QUEUE strategy and ticket page | Killing a worker mid-test loses no request |
+| 11. Big sale | Big rush scenario; the QUEUE worker saves batches | One failing request in a batch changes nothing for the others; big rush gives exactly 10,000 orders |
+| 12. Three servers | A load balancer and three copies of the backend, for tests only | Killing one server mid-test loses no order and sells no unit twice |
 
 ### Rules for the coding agent
 

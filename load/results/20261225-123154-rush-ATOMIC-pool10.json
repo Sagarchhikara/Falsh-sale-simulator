@@ -1,0 +1,58 @@
+{
+  "id": "5bde3f71-6be1-48d1-ada5-1b35c4a93886",
+  "strategy": "ATOMIC",
+  "config": {
+    "stock": 100,
+    "buyers": 10000,
+    "scenario": "rush",
+    "holdSeconds": 300
+  },
+  "summary": {
+    "stock": {
+      "held": 100,
+      "paid": 0,
+      "total": 100,
+      "expired": 0,
+      "available": 0,
+      "cancelled": 0,
+      "difference": 0,
+      "oversoldBy": 0
+    },
+    "resent": 0,
+    "latency": {
+      "max": 278.118648,
+      "p50": 33.055427,
+      "p95": 134.38947939999892,
+      "p99": 234.57107551000007,
+      "count": 10000
+    },
+    "machine": {
+      "cpu": "13th Gen Intel(R) Core(TM) i7-13650HX",
+      "cores": 20,
+      "memoryGb": 15,
+      "dbPoolSize": 10
+    },
+    "payments": {},
+    "requests": 10000,
+    "durationMs": 930.940484,
+    "wrongAnswers": 0,
+    "parallelUsers": 500,
+    "soldOutLatency": {
+      "max": 278.118648,
+      "p50": 32.8793385,
+      "p95": 97.39487374999995,
+      "p99": 234.90070473000003,
+      "count": 9900
+    },
+    "reservedLatency": {
+      "max": 198.401046,
+      "p50": 98.9757835,
+      "p95": 193.76057369999998,
+      "p99": 197.4747426,
+      "count": 100
+    },
+    "requestsPerSecond": 10741.825252923472
+  },
+  "oversoldBy": 0,
+  "startedAt": "2026-12-25T07:01:51.903734Z"
+}

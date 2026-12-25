@@ -40,10 +40,9 @@ import tools.jackson.databind.node.ObjectNode;
 @RequestMapping("/api/admin/test-runs")
 class TestRunController {
 
-	private static final int STOCK = 100;
-
 	record StartRequest(@NotBlank String scenario, @NotNull Strategy strategy,
-			@NotNull @Min(1) @Max(TestUsers.COUNT) Integer buyers, @NotNull @Min(5) @Max(900) Integer holdSeconds) {
+			@NotNull @Min(1) @Max(TestUsers.COUNT) Integer buyers,
+			@NotNull @Min(1) @Max(TestUsers.COUNT) Integer stock, @NotNull @Min(5) @Max(900) Integer holdSeconds) {
 	}
 
 	record StartResponse(UUID id, UUID saleId, List<String> tokens) {
@@ -72,7 +71,8 @@ class TestRunController {
 	@ResponseStatus(HttpStatus.CREATED)
 	StartResponse start(@Valid @RequestBody StartRequest request) {
 		List<String> tokens = users.tokens(request.buyers());
-		UUID saleId = catalog.createTestSale("LOADTEST", request.strategy(), STOCK, request.holdSeconds());
+		UUID saleId = catalog.createTestSale("LOADTEST", request.strategy(), request.stock(),
+				request.holdSeconds());
 		UUID id = jdbc.sql("""
 				INSERT INTO test_runs (sale_id, strategy, config)
 				VALUES (:saleId, :strategy, CAST(:config AS jsonb))
@@ -81,7 +81,7 @@ class TestRunController {
 				.param("saleId", saleId)
 				.param("strategy", request.strategy().name())
 				.param("config", json.writeValueAsString(Map.of("scenario", request.scenario(), "buyers",
-						request.buyers(), "stock", STOCK, "holdSeconds", request.holdSeconds())))
+						request.buyers(), "stock", request.stock(), "holdSeconds", request.holdSeconds())))
 				.query(UUID.class)
 				.single();
 		live.start(new ActiveRun(id, saleId, request.scenario(), request.strategy().name()));

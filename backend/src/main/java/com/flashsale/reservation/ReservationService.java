@@ -1,6 +1,10 @@
 package com.flashsale.reservation;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -29,10 +33,18 @@ public class ReservationService {
 			Strategy.ROW_LOCK, new RowLockStrategy(),
 			Strategy.ATOMIC, new AtomicStrategy(),
 			Strategy.REDIS, new AtomicStrategy(),
-			Strategy.QUEUE, new AtomicStrategy());
+			// Locks the sale first, like reserveAll() below; otherwise the two could deadlock.
+			Strategy.QUEUE, new RowLockStrategy());
 
 	private record SaleState(Strategy strategy, String purpose, String status, long pricePaise, int availableStock,
-			boolean open) {
+			Instant expiresAt, boolean open) {
+	}
+
+	record Request(UUID userId, UUID key) {
+	}
+
+	/** Either a reservation or the reason why there is none. */
+	record Result(Reservation reservation, ApiException refusal) {
 	}
 
 	/** What can't change after publishing, so it needs to be read from the database only once. */
@@ -129,9 +141,140 @@ public class ReservationService {
 		return findOrder(orderId, unit.getAsInt());
 	}
 
+	/**
+	 * Answers many requests for one QUEUE sale in one transaction, each as if they had come one after the other. The
+	 * number of statements stays the same however many requests there are. If anything fails, nothing is saved.
+	 */
+	List<Result> reserveAll(UUID saleId, List<Request> requests) {
+		return transaction.execute(status -> reserveAllInTransaction(saleId, requests));
+	}
+
+	private List<Result> reserveAllInTransaction(UUID saleId, List<Request> requests) {
+		// Until this transaction ends, nobody else can add an order to this sale or change its stock.
+		STRATEGIES.get(Strategy.QUEUE).beforeInserts(jdbc, saleId);
+		SaleState sale = readSale(saleId);
+		UUID[] users = requests.stream().map(Request::userId).toArray(UUID[]::new);
+		UUID[] keys = requests.stream().map(Request::key).toArray(UUID[]::new);
+		Map<Request, EarlierRequest> earlier = findByKeys(users, keys);
+		Map<UUID, UUID> activeOrders = findActiveOrders(saleId, users);
+
+		List<Result> results = new ArrayList<>();
+		Map<Request, UUID> newOrders = new LinkedHashMap<>();
+		int stock = sale.availableStock();
+		for (Request request : requests) {
+			EarlierRequest known = earlier.get(request);
+			if (known != null) {
+				results.add(known.saleId().equals(saleId) ? new Result(known.reservation(), null)
+						: new Result(null, keyReused()));
+			}
+			else if (!sale.open() || stock == 0) {
+				results.add(new Result(null, refusal(sale)));
+			}
+			else if (activeOrders.containsKey(request.userId())) {
+				results.add(new Result(null, alreadyOrdered(Map.of("orderId", activeOrders.get(request.userId())))));
+			}
+			else {
+				UUID orderId = UUID.randomUUID();
+				results.add(new Result(new Reservation(orderId, "RESERVED", sale.pricePaise(), sale.expiresAt(), stock), null));
+				stock--;
+				// Later requests in this batch must see this order too.
+				newOrders.put(request, orderId);
+				activeOrders.put(request.userId(), orderId);
+				earlier.put(request, new EarlierRequest(saleId,
+						new Reservation(orderId, "RESERVED", sale.pricePaise(), sale.expiresAt(), null)));
+			}
+		}
+		if (!newOrders.isEmpty()) {
+			insertAll(saleId, sale, newOrders);
+		}
+		return results;
+	}
+
+	private record EarlierRequest(UUID saleId, Reservation reservation) {
+	}
+
+	private Map<Request, EarlierRequest> findByKeys(UUID[] users, UUID[] keys) {
+		Map<Request, EarlierRequest> found = new HashMap<>();
+		jdbc.sql("""
+				SELECT k.user_id, k.key, k.sale_id, o.id, o.status, o.price_paise, o.expires_at
+				FROM unnest(CAST(:users AS uuid[]), CAST(:keys AS uuid[])) AS r (user_id, key)
+				JOIN idempotency_keys k ON k.user_id = r.user_id AND k.key = r.key
+				JOIN orders o ON o.id = k.order_id
+				""")
+				.param("users", users)
+				.param("keys", keys)
+				.query(row -> {
+					found.put(new Request(row.getObject("user_id", UUID.class), row.getObject("key", UUID.class)),
+							new EarlierRequest(row.getObject("sale_id", UUID.class),
+									new Reservation(row.getObject("id", UUID.class), row.getString("status"),
+											row.getLong("price_paise"), row.getTimestamp("expires_at").toInstant(), null)));
+				});
+		return found;
+	}
+
+	private Map<UUID, UUID> findActiveOrders(UUID saleId, UUID[] users) {
+		Map<UUID, UUID> found = new HashMap<>();
+		jdbc.sql("""
+				SELECT user_id, id
+				FROM orders
+				WHERE sale_id = :saleId AND user_id = ANY (CAST(:users AS uuid[])) AND status IN ('RESERVED', 'PAID')
+				""")
+				.param("saleId", saleId)
+				.param("users", users)
+				.query(row -> {
+					found.put(row.getObject("user_id", UUID.class), row.getObject("id", UUID.class));
+				});
+		return found;
+	}
+
+	/** The database still has the last word: its unique indexes and the stock condition undo a wrong decision above. */
+	private void insertAll(UUID saleId, SaleState sale, Map<Request, UUID> newOrders) {
+		UUID[] users = newOrders.keySet().stream().map(Request::userId).toArray(UUID[]::new);
+		UUID[] keys = newOrders.keySet().stream().map(Request::key).toArray(UUID[]::new);
+		UUID[] orders = newOrders.values().toArray(UUID[]::new);
+		// Sorted, so that two batches of different sales with the same keys can't deadlock.
+		jdbc.sql("""
+				INSERT INTO idempotency_keys (user_id, key, sale_id, order_id)
+				SELECT n.user_id, n.key, :saleId, n.order_id
+				FROM unnest(CAST(:users AS uuid[]), CAST(:keys AS uuid[]), CAST(:orders AS uuid[]))
+				     AS n (user_id, key, order_id)
+				ORDER BY n.user_id, n.key
+				""")
+				.param("saleId", saleId)
+				.param("users", users)
+				.param("keys", keys)
+				.param("orders", orders)
+				.update();
+		jdbc.sql("""
+				INSERT INTO orders (id, sale_id, user_id, status, price_paise, expires_at)
+				SELECT n.order_id, s.id, n.user_id, 'RESERVED', :pricePaise, now() + s.hold_seconds * interval '1 second'
+				FROM sales s, unnest(CAST(:users AS uuid[]), CAST(:orders AS uuid[])) AS n (user_id, order_id)
+				WHERE s.id = :saleId
+				""")
+				.param("saleId", saleId)
+				.param("pricePaise", sale.pricePaise())
+				.param("users", users)
+				.param("orders", orders)
+				.update();
+		int taken = jdbc.sql("""
+				UPDATE sales
+				SET available_stock = available_stock - :units
+				WHERE id = :saleId
+				  AND status = 'PUBLISHED'
+				  AND available_stock >= :units
+				""")
+				.param("units", orders.length)
+				.param("saleId", saleId)
+				.update();
+		if (taken == 0) {
+			throw new IllegalStateException("The stock of sale " + saleId + " changed while it was locked");
+		}
+	}
+
 	private SaleState readSale(UUID saleId) {
 		return jdbc.sql("""
 				SELECT s.strategy, s.purpose, s.status, p.price_paise, s.available_stock,
+				       now() + s.hold_seconds * interval '1 second' AS expires_at,
 				       s.status = 'PUBLISHED' AND now() >= s.starts_at AND now() < s.ends_at AS open
 				FROM sales s
 				JOIN products p ON p.id = s.product_id
@@ -155,7 +298,7 @@ public class ReservationService {
 				.query(KeyRow.class)
 				.optional();
 		if (row.isPresent() && !row.get().saleId().equals(saleId)) {
-			throw new ApiException(ErrorCode.IDEMPOTENCY_KEY_REUSED, "This request ID was used for another sale.");
+			throw keyReused();
 		}
 		return row.map(found -> findOrder(found.orderId(), null));
 	}
@@ -184,7 +327,15 @@ public class ReservationService {
 				.optional()
 				.<Map<String, Object>>map(id -> Map.of("orderId", id))
 				.orElse(Map.of());
+		return alreadyOrdered(existing);
+	}
+
+	private static ApiException alreadyOrdered(Map<String, Object> existing) {
 		return new ApiException(ErrorCode.ALREADY_ORDERED, "You already have a unit in this sale.", existing);
+	}
+
+	private static ApiException keyReused() {
+		return new ApiException(ErrorCode.IDEMPOTENCY_KEY_REUSED, "This request ID was used for another sale.");
 	}
 
 	private static ApiException refusal(SaleState sale) {
