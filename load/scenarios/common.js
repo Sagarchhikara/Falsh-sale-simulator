@@ -17,6 +17,7 @@ const answered = new Trend('answer_ms', true)
 const reserved = new Trend('reserved_ms', true)
 const soldOut = new Trend('sold_out_ms', true)
 export const wrongAnswers = new Counter('wrong_answers')
+const resent = new Counter('resent')
 
 export function uuid() {
   return crypto.randomUUID()
@@ -40,18 +41,29 @@ function send(buyer, key) {
   return http.post(url, body, params)
 }
 
+/** No answer at all, or the load balancer says that the server behind it is gone. */
+function isLost(response) {
+  return response.status === 0 || response.status === 502 || response.status === 504
+}
+
 /**
  * Waits for the real answer: a QUEUE sale gives a ticket first. Records how long the buyer waited in total, with sales
  * and refusals also apart, because a refusal is much cheaper.
  */
 export function finish(response, buyer, key, started) {
   let ms = response.timings.duration
-  while (response.status === 202) {
-    sleep(0.1)
-    // One name for all tickets; otherwise k6 would keep separate numbers for each address.
-    response = http.get(`${API}/api/tickets/${response.json('ticketId')}`, { ...headers(buyer), tags: { name: 'ticket' } })
-    if (response.status === 404) {
-      response = send(buyer, key) // the queue lost the request, and the same key makes it safe to send again
+  let losses = 0
+  while (response.status === 202 || (isLost(response) && losses++ < 30)) {
+    const lost = isLost(response)
+    sleep(lost ? 0.5 : 0.1)
+    if (lost) {
+      resent.add(1)
+    } else {
+      // One name for all tickets; otherwise k6 would keep separate numbers for each address.
+      response = http.get(`${API}/api/tickets/${response.json('ticketId')}`, { ...headers(buyer), tags: { name: 'ticket' } })
+    }
+    if (lost || response.status === 404) {
+      response = send(buyer, key) // the server or the queue lost the request; the same key makes it safe to send again
     }
     ms = Date.now() - started
   }
@@ -89,6 +101,7 @@ export function handleSummary(data) {
     durationMs: data.state.testRunDurationMs,
     parallelUsers: Object.values(exec.test.options.scenarios)[0].vus,
     wrongAnswers: count('wrong_answers'),
+    resent: count('resent'),
     latency: latency('answer_ms'),
     reservedLatency: latency('reserved_ms'),
     soldOutLatency: latency('sold_out_ms'),

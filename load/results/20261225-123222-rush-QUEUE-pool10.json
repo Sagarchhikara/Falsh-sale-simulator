@@ -1,0 +1,58 @@
+{
+  "id": "1acd586f-4470-41a5-b666-6ef756c492aa",
+  "strategy": "QUEUE",
+  "config": {
+    "stock": 100,
+    "buyers": 10000,
+    "scenario": "rush",
+    "holdSeconds": 300
+  },
+  "summary": {
+    "stock": {
+      "held": 100,
+      "paid": 0,
+      "total": 100,
+      "expired": 0,
+      "available": 0,
+      "cancelled": 0,
+      "difference": 0,
+      "oversoldBy": 0
+    },
+    "resent": 0,
+    "latency": {
+      "max": 197,
+      "p50": 131,
+      "p95": 159,
+      "p99": 173,
+      "count": 10000
+    },
+    "machine": {
+      "cpu": "13th Gen Intel(R) Core(TM) i7-13650HX",
+      "cores": 20,
+      "memoryGb": 15,
+      "dbPoolSize": 10
+    },
+    "payments": {},
+    "requests": 10000,
+    "durationMs": 2692.979059,
+    "wrongAnswers": 0,
+    "parallelUsers": 500,
+    "soldOutLatency": {
+      "max": 197,
+      "p50": 131,
+      "p95": 159,
+      "p99": 173,
+      "count": 9900
+    },
+    "reservedLatency": {
+      "max": 156,
+      "p50": 129,
+      "p95": 144,
+      "p99": 154.02,
+      "count": 100
+    },
+    "requestsPerSecond": 3713.3597331846167
+  },
+  "oversoldBy": 0,
+  "startedAt": "2026-12-25T07:02:18.831571Z"
+}

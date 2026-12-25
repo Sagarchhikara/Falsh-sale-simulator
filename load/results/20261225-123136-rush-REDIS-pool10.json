@@ -1,0 +1,58 @@
+{
+  "id": "e3bbca44-9213-4d29-ab22-3650febe9007",
+  "strategy": "REDIS",
+  "config": {
+    "stock": 100,
+    "buyers": 10000,
+    "scenario": "rush",
+    "holdSeconds": 300
+  },
+  "summary": {
+    "stock": {
+      "held": 100,
+      "paid": 0,
+      "total": 100,
+      "expired": 0,
+      "available": 0,
+      "cancelled": 0,
+      "difference": 0,
+      "oversoldBy": 0
+    },
+    "resent": 0,
+    "latency": {
+      "max": 460.925829,
+      "p50": 15.5103875,
+      "p95": 29.761914999999988,
+      "p99": 56.87262635,
+      "count": 10000
+    },
+    "machine": {
+      "cpu": "13th Gen Intel(R) Core(TM) i7-13650HX",
+      "cores": 20,
+      "memoryGb": 15,
+      "dbPoolSize": 10
+    },
+    "payments": {},
+    "requests": 10000,
+    "durationMs": 467.913261,
+    "wrongAnswers": 0,
+    "parallelUsers": 500,
+    "soldOutLatency": {
+      "max": 67.367425,
+      "p50": 15.461870000000001,
+      "p95": 28.708342,
+      "p99": 41.99420108000001,
+      "count": 9900
+    },
+    "reservedLatency": {
+      "max": 460.925829,
+      "p50": 233.94297949999998,
+      "p95": 445.06833515,
+      "p99": 456.31638207,
+      "count": 100
+    },
+    "requestsPerSecond": 21371.48235258073
+  },
+  "oversoldBy": 0,
+  "startedAt": "2026-12-25T07:01:35.379565Z"
+}

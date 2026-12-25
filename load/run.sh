@@ -81,7 +81,8 @@ All requests  {ms(s['latency'])}
 Sales         {ms(s['reservedLatency'])}
 Sold out      {ms(s['soldOutLatency'])}
 Stock         {stock}
-Payments      {payments}""")
+Payments      {payments}
+Sent again    {s['resent']} (no answer came the first time)""")
 if strategy == "NAIVE":
     sys.exit(0)  # broken on purpose, so there is nothing to check
 active = stock["held"] + stock["paid"]
